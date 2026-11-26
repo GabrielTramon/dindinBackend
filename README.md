@@ -1,6 +1,6 @@
 # dindin — backend
 
-API do **dindin**, planejador financeiro gratuito em pt-BR. O frontend (`../dindinFrontend`) funciona sozinho, com o plano no localStorage; esta API é o que permite **salvar o plano**, **usar em mais de um aparelho**, **acompanhar o mês** (check-in por e-mail) e **exercer a LGPD** (exportar e excluir tudo).
+API do **dindin**, planejador financeiro gratuito em pt-BR. O frontend (`../dindinFrontend`) funciona sozinho, com o plano no localStorage; esta API é o que permite **salvar o plano**, **usar em mais de um aparelho**, **acompanhar o mês** (check-in por e-mail), **acompanhar os investimentos** (só com conta: os dados moram aqui) e **exercer a LGPD** (exportar e excluir tudo).
 
 - Conta com **e-mail e senha**, grátis e opcional: o app inteiro funciona sem conta; ela serve pra baixar o PDF do plano, salvar e usar em mais de um aparelho. A senha é guardada só como hash **scrypt**; os links que vão por e-mail ("Confirme seu e-mail", "Criar uma senha nova") levam o token no fragmento da URL e o banco guarda só o SHA-256.
 - O plano é calculado **no servidor**, pelo mesmo motor do frontend, a partir do perfil salvo — o histórico não depende de confiar no cliente.
@@ -19,7 +19,7 @@ src/
   main/            composição — o ÚNICO lugar que escolhe implementações
     config.ts        ambiente validado de uma vez (falta algo → não sobe e diz o quê)
     container.ts     Prisma | memória · Resend | console · relógio · ids · JWT
-    routes.ts        pluga os 10 módulos em /api/v1 e liga as portas entre eles
+    routes.ts        pluga os 12 módulos em /api/v1 e liga as portas entre eles
     app.ts           Express: request-id, helmet, CORS, JSON 100 kb, erros
     server.ts        boot + encerramento gracioso (SIGTERM/SIGINT)
     jobs/            CLIs agendados fora da API (abrir-check-ins.ts)
@@ -41,7 +41,7 @@ Uma requisição: `app.ts` → router do módulo → `parseBody/parseParams/pars
 
 ```
 identidade, categorias, dividas, metas, planos,
-organizacao                                     → (nenhum módulo)
+organizacao, investimentos, indices             → (nenhum módulo)
 gastos-fixos                                    → categorias
 perfil                                          → categorias, gastos-fixos, dividas
 check-ins                                       → planos, identidade
@@ -107,6 +107,7 @@ Lidas e validadas uma vez, em `src/main/config.ts`. Modelo comentado em [.env.ex
 | `EMAIL_PROVEDOR` | `console` | `console` (imprime) ou `resend` |
 | `EMAIL_REMETENTE` | `dindin <nao-responda@dindin.app>` | remetente |
 | `RESEND_API_KEY` | — | obrigatória com `resend` |
+| `INDICES_PROVEDOR` | `bcb` (`nenhum` com `NODE_ENV=test`) | de onde vêm CDI, Selic e IPCA: `bcb` (API SGS do Banco Central, pública) ou `nenhum` (não busca nada; `GET /indices` responde só o que o cache já tem) |
 
 ## Endpoints
 
@@ -225,6 +226,30 @@ A comparação usa a versão do plano **que valia naquele mês** (`findEmVigorEm
 | PUT | `/organizacao` | sessão | substitui a árvore inteira: `{ grupos: [{ id, nome, icone?, valor, contaParaMeta?, rendimentoMensal?, doSistema?, itens? }] }` | 200 · 400 · 401 |
 
 O corpo da resposta é exatamente o corpo do próximo PUT (sem dono, sem ordem, sem data), porque a mesma árvore vive no `localStorage` do aparelho. O id vem do cliente e a chave primária é composta com o dono.
+
+### Investimentos (`investimentos`)
+
+| Método | Caminho | Auth | O que faz | Status |
+| --- | --- | --- | --- | --- |
+| GET | `/investimentos` | sessão | `{ items }` na ordem de criação, cada um inteiro: dados, `lancamentos` (ordem do motor: data; no mesmo dia compra → venda → provento) e `cotacoes` (por data) | 200 · 401 |
+| POST | `/investimentos` | sessão | `{ classe, codigo?, nome?, subtipo?, emissor?, indexador?, taxa?, vencimento?, lancamento?, cotacao? }` — a primeira operação e a cotação do dia no mesmo pedido (atômico); até 150 por pessoa. `Location: /api/v1/investimentos/:id` | 201 · 400 · 401 · 422 |
+| PATCH | `/investimentos/:id` | sessão | altera os dados; ausente não mexe, `null` limpa (a classe não). Classe só troca dentro do mesmo modo (cotas ↔ cotas, valor ↔ valor) | 200 · 400 · 401 · 404 · 409 · 422 |
+| DELETE | `/investimentos/:id` | sessão | exclui, com as operações e as cotações | 204 · 401 · 404 |
+| POST | `/investimentos/:id/lancamentos` | sessão | `{ tipo, data, quantidade?, preco?, valor?, custos? }` → o investimento inteiro + `Location: …/lancamentos/:lancamentoId`; venda que passa do que a pessoa tinha é 422 | 201 · 400 · 401 · 404 · 409 · 422 |
+| PUT | `/investimentos/:id/lancamentos/:lancamentoId` | sessão | substitui a operação inteira → o investimento inteiro | 200 · 400 · 401 · 404 · 409 · 422 |
+| DELETE | `/investimentos/:id/lancamentos/:lancamentoId` | sessão | apaga a operação → o investimento inteiro; a compra que sustenta uma venda depois é 422 ("Não dá pra apagar essa operação. …") | 200 · 401 · 404 · 409 · 422 |
+| PUT | `/investimentos/:id/cotacoes/:data` | sessão | `{ valor }` cria ou troca a cotação do dia (`AAAA-MM-DD`): o preço de uma unidade (cotas) ou o saldo inteiro (valor) | 200 · 400 · 401 · 404 · 409 · 422 |
+| DELETE | `/investimentos/:id/cotacoes/:data` | sessão | apaga a cotação do dia → o investimento inteiro | 200 · 400 · 401 · 404 · 409 |
+
+As regras e as mensagens são as do motor (`shared/motor/investimentos.ts`), as mesmas da tela: campo errado é 400 com **todas** as mensagens em `details` (na criação, com prefixo: `lancamento.quantidade`, `cotacao.valor`); data depois de hoje (São Paulo) é 400; sequência que não fecha é 422 com a frase do motor. Opcional ausente sai como `null`; nunca sai o dono nem a versão. Toda resposta leva `Cache-Control: private, no-store`. Duas abas mexendo no mesmo investimento: a segunda gravação é **409** "Esse investimento mudou em outra aba ou aparelho. Atualize a página e tente de novo." (compare-and-set em `versao`). De outra pessoa = inexistente: 404.
+
+### Índices oficiais (`indices`)
+
+| Método | Caminho | Auth | O que faz | Status |
+| --- | --- | --- | --- | --- |
+| GET | `/indices?desde=AAAA-MM-DD` | sessão | `{ cdi, selic, ipca }`, cada um `[{ data, valor }]` em ordem de data, com a taxa em **fração**: CDI e Selic ao dia (0,050788% → `0.00050788`), IPCA ao mês com a data no dia 1º e a partir do mês de `desde`. Série vazia = sem dado. `Cache-Control: private, max-age=3600` | 200 · 400 · 401 |
+
+`desde` antes de 2000-01-01 vale 2000-01-01; depois de hoje (São Paulo) ou fora do formato é 400 `{ desde }`. A resposta sai sempre do **cache no banco** (`indices_economicos`), que a rota completa pela API SGS do Banco Central (séries 12, 11 e 433, em janelas de até 9 anos) só no que falta — antes do primeiro dado guardado e depois do último —, no máximo uma vez por série a cada 30 min por processo (um `desde` mais antigo do que o já pedido busca na hora, só o trecho de antes). Banco Central fora do ar: vai pro log e a rota responde o que tem; **nunca 500 por causa dele**. Índice é dado público: não entra na exportação LGPD nem na exclusão de conta.
 
 ## Formato de erro
 

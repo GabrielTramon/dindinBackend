@@ -48,11 +48,11 @@ src/
   - `main/` usa módulos só pelo `index.ts` ou pelo `infra.ts`.
 - O grafo não tem ciclo:
   ```
-  identidade, categorias, dividas, metas, planos, organizacao → (nenhum módulo)
+  identidade, categorias, dividas, metas, planos, organizacao, investimentos, indices → (nenhum módulo)
   gastos-fixos → categorias
   perfil       → categorias, gastos-fixos, dividas
   check-ins    → planos, identidade
-  privacidade  → todos (organizacao inclusive: exportar e excluir alcançam os grupos)
+  privacidade  → todos (organizacao e investimentos inclusive: exportar e excluir alcançam os grupos e os investimentos)
   ```
   Quando um módulo precisa de algo de outro sem poder importá-lo, ele declara uma porta em `application/ports.ts` e o main liga:
   - `gastos-fixos` e `dividas` perguntam se o perfil existe via `PerfilGateway` (perfil depende deles, então não podem importar perfil);
@@ -74,6 +74,27 @@ O perfil ganhou renda informada, salário bruto, dependentes, competência da ta
 O `Perfil` do motor ganhou `beneficios` (vales: `[{ tipo, nome?, valor }]`) e `decimoTerceiro` (boolean) — ver dindinFrontend/CLAUDE.md, "Vales e 13º". **O módulo `perfil` ainda não grava nenhum dos dois**: hoje o frontend não manda o perfil pra API, então nada se perde. Quando mandar, são as oito listas da seção acima + uma migration (`beneficios` JSONB, `decimo_terceiro` boolean, os dois NULL sem DEFAULT). Plano gerado no servidor não conta o 13º nos prazos enquanto `gerarPlano` não receber `{ hoje }` (o `Clock`).
 
 A categoria `refeicao` ("Refeição fora", o gasto que o VR paga) entrou pela migration `20260928000000_categoria_refeicao`. Os testes contam o catálogo por `CATEGORIAS.length`, nunca por número fixo.
+
+### Investimentos (26/11/2026): só com conta
+
+O painel de investimentos mora só na API (decisão do dono): módulo `investimentos`, rotas em `/investimentos` (ver o README), todas com sessão.
+
+- **Agregado**: `Investimento` (dados descritivos) com as operações (`lancamentos`: compra, venda, provento) e as cotações (uma por dia) DENTRO dele — sem repositório próprio, e toda mudança devolve o investimento inteiro. Cada método monta o estado candidato, confere tudo e só então troca o estado. Banco: `investimentos` + `lancamentos_investimento` + `cotacoes_investimento` (ON DELETE CASCADE em `investimento_id`); o `save` regrava as três numa transação.
+- **Compare-and-set em `versao`**: a entidade guarda a versão em que foi LIDA (0 quando é nova) e nunca muda; o `save` faz `updateMany({ where: { id, subscriberId, versao } })` e sobe 1. Count 0 → a linha diz por quê: da pessoa = 409 "Esse investimento mudou em outra aba ou aparelho…"; de outra pessoa = 409 de id em uso; lida e apagada no meio = 409 (não ressuscita). Os casos de uso fazem ler → mudar → gravar dentro de `transactions.run` e **não tentam de novo sozinhos**.
+- **Regras do motor** (`shared/motor/investimentos.ts`, as mesmas da tela): `dadosInvestimentoSchema`, `lancamentoSchemaDe(classe)`, `cotacaoSchemaDe(classe)`, `erroDeDataNoFuturo`, `conferirSequencia`, `emOrdem`, os limites. Vale o valor que o motor devolve (código em maiúsculas, nomes aparados, "" = ausente). Erro de campo é 400 com TODAS as mensagens (`FieldErrors`/`validateAll` de `shared/domain/guards`); na criação, os campos da primeira operação e da cotação vêm com prefixo (`lancamento.quantidade`, `cotacao.valor`). Sequência que não fecha e troca de classe entre modos (cotas ↔ valor) são 422. `hoje` = `dataNoFuso(clock.now())` (São Paulo), calculado no caso de uso.
+- **Datas de calendário**: operação, cotação e vencimento são colunas `DATE` e "AAAA-MM-DD" no domínio; a conversão mora só em `shared/infra/database/date-only.ts` (ida e volta pela meia-noite UTC; o teste de integração confere a coluna crua).
+- **Ordem**: investimentos por criação (`criadoEm`, depois id); operações pela `emOrdem` do motor, aplicada no mapper (não no ORDER BY); cotações por data.
+- **LGPD**: a exportação leva os investimentos sem ids nem versão, com `null` nos opcionais; a exclusão apaga os investimentos (operações e cotações junto) logo antes do subscriber.
+
+### Índices oficiais (26/11/2026): CDI, Selic e IPCA
+
+Módulo `indices`, `GET /indices?desde=` (com sessão): as séries que fazem a renda fixa pós-fixada render na carteira (`Indices` de `motor/carteira.ts`), com a taxa em **fração** (CDI e Selic ao dia, IPCA ao mês no dia 1º).
+
+- **Cache no banco é a resposta**: tabela `indices_economicos` (PK `serie, data`; `valor` Decimal(14,10)), repositório com `listSince`, `firstDate`, `lastDate` e `saveAll` (idempotente: `createMany` + `skipDuplicates` = ON CONFLICT DO NOTHING, numa transação — buraco no meio nunca seria buscado de novo). A rota nunca depende do Banco Central estar no ar.
+- **Fonte = porta `IndicesProvider`** (`indices/application/ports.ts`), escolhida no container por `INDICES_PROVEDOR`: `bcb` (`BcbIndicesProvider`: API SGS, séries 12/11/433, fetch nativo com 10 s de tempo limite, janelas de até 9 anos porque mais de 10 dá 406, 404 "Value(s) not found" = período sem dado) ou `nenhum` (`SemIndicesProvider`). É serviço trocável (`overrides.indicesProvider`): o e2e usa o `InMemoryIndicesProvider`. **Nenhum teste bate no Banco Central de verdade** — e com `NODE_ENV=test` o padrão já é `nenhum`.
+- **`ObterIndicesUseCase`** busca só o que falta (antes do primeiro dado guardado até o `desde`; depois do último até hoje), no máximo uma vez por série a cada 30 min por processo (a hora fica no caso de uso, um por processo; os testes adiantam o `Clock`), com uma exceção: `desde` mais antigo do que o já pedido nessa meia hora busca na hora, só o trecho de antes. Fonte falhou → log (`IndicesLogger`) e a série volta com o que tem. O que a fonte devolve passa por `pontosParaGuardar` (período, data que existe, IPCA no dia 1º, taxa plausível, 10 casas) antes do cache.
+- `desde` antes de 2000-01-01 vale 2000-01-01; depois de hoje (`dataNoFuso`) é 400. `Cache-Control: private, max-age=3600` só na resposta 200.
+- Dado público: fora da exportação LGPD e da exclusão de conta, e o grafo é `indices → (nenhum)`.
 
 ### Nomes
 
@@ -173,13 +194,13 @@ A conta é grátis e opcional — o app inteiro funciona sem ela, com o plano no
 - Respostas que não revelam quem tem conta: esqueci-senha e reenviar-confirmacao são sempre 202 com a mesma frase; entrar dá o mesmo 401 (e o mesmo tempo) pra e-mail sem conta, senha errada e conta sem senha (o 403 de conta pendente só sai com a senha certa). O cadastro é a exceção aceita pelo produto (409 "Já existe uma conta com esse e-mail…" pra conta confirmada).
 - A conta só vale com o e-mail confirmado: o cadastro não abre sessão; o link abre.
 - E-mail mensal só pra quem confirmou o endereço (`emailVerificadoEm`) e está `ativo`. O job reserva o envio com `claimSend` antes de mandar e desfaz com `releaseSendClaim` se falhar: execuções sobrepostas não duplicam e-mail.
-- LGPD: exportar e excluir tudo (módulo `privacidade`). Exclusão é física, não flag, numa transação, apagando na ordem das FKs: gastos fixos → dívidas → perfil → categorias personalizadas → planos, metas, check-ins → subscriber.
+- LGPD: exportar e excluir tudo (módulo `privacidade`). Exclusão é física, não flag, numa transação, apagando na ordem das FKs: gastos fixos → dívidas → perfil → categorias personalizadas → planos, metas, check-ins → grupos (itens antes) → investimentos (com operações e cotações) → subscriber.
 - Nunca recomendar produto, banco, corretora ou emissor em nenhum texto.
 - Dinheiro sem centavo quebrado: no máximo 2 casas.
 
 ## Banco
 
 - Migrations em `prisma/migrations`, SQL escrito/revisado à mão quando há rename (Prisma gera DROP+ADD).
-- Migration nova no código = `yarn prisma:deploy` (`prisma migrate deploy`) no banco ANTES de usar a API: o Prisma lê todas as colunas do model, então coluna faltando (ex.: `senha_hash`, de `20260924000000_senha`, e `versao_sessao`, de `20260924010000_versao_da_sessao`) derruba com 500 toda rota que lê a conta, inclusive o middleware de sessão. Idem `meta_guardados` (`20260925000000_meta_guardados`) pra toda rota que lê o perfil (perfil, planos, exportar). `/api/health/ready` continua ok nesse caso.
+- Migration nova no código = `yarn prisma:deploy` (`prisma migrate deploy`) no banco ANTES de usar a API: o Prisma lê todas as colunas do model, então coluna faltando (ex.: `senha_hash`, de `20260924000000_senha`, e `versao_sessao`, de `20260924010000_versao_da_sessao`) derruba com 500 toda rota que lê a conta, inclusive o middleware de sessão. Idem `meta_guardados` (`20260925000000_meta_guardados`) pra toda rota que lê o perfil (perfil, planos, exportar), e as tabelas de `20261126000000_investimentos` pra `/investimentos`, `GET /me/exportar` e `DELETE /me`, e `indices_economicos` (`20261126010000_indices_economicos`) pra `GET /indices`. `/api/health/ready` continua ok nesse caso.
 - O catálogo de categorias é semeado na migration e reaplicável com `yarn db:seed` (lê do motor).
 - `.env` do usuário tem a senha do Postgres local como placeholder: não tente adivinhar. Sem banco, use `PERSISTENCIA=memoria`.
