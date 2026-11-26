@@ -6,6 +6,7 @@ import type { CheckInsRepository } from '../check-ins';
 import type { DividasRepository } from '../dividas';
 import type { GastosFixosRepository } from '../gastos-fixos';
 import type { SubscribersRepository } from '../identidade';
+import type { InvestimentosRepository } from '../investimentos';
 import type { MetasRepository } from '../metas';
 import type { GruposRepository } from '../organizacao';
 import type { PerfisRepository } from '../perfil';
@@ -33,6 +34,7 @@ export interface PrivacidadeModuleDeps {
   metas: MetasRepository;
   checkIns: CheckInsRepository;
   grupos: GruposRepository;
+  investimentos: InvestimentosRepository;
   transactions: TransactionManager;
   clock: Clock;
   /**
@@ -59,6 +61,7 @@ export function createPrivacidadeModule(deps: PrivacidadeModuleDeps): Privacidad
         deps.metas,
         deps.checkIns,
         deps.grupos,
+        deps.investimentos,
         deps.clock,
       ),
       excluir: new ExcluirContaUseCase(
@@ -71,6 +74,7 @@ export function createPrivacidadeModule(deps: PrivacidadeModuleDeps): Privacidad
         deps.metas,
         deps.checkIns,
         deps.grupos,
+        deps.investimentos,
         deps.transactions,
       ),
       auth: deps.auth,

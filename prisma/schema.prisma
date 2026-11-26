@@ -57,12 +57,13 @@ model Subscriber {
   criadoEm     DateTime @default(now()) @map("criado_em")
   atualizadoEm DateTime @updatedAt @map("atualizado_em")
 
-  perfil     Profile?
-  categorias CategoriaGastoFixo[]
-  planos     Plan[]
-  metas      Goal[]
-  checkIns   CheckIn[]
-  grupos     Grupo[]
+  perfil        Profile?
+  categorias    CategoriaGastoFixo[]
+  planos        Plan[]
+  metas         Goal[]
+  checkIns      CheckIn[]
+  grupos        Grupo[]
+  investimentos Investimento[]
 
   @@map("subscribers")
 }
@@ -413,4 +414,127 @@ model CheckIn {
   @@unique([subscriberId, competencia])
   @@index([subscriberId])
   @@map("check_ins")
+}
+
+// ----------------------------------------------------------------------------
+// Investimentos — o que a pessoa tem, como entrou e saiu, e quanto vale
+//
+// Só existe com conta (decisão do dono em 26/11/2026). O investimento é o
+// agregado: as operações (compra, venda, provento) e as cotações só existem
+// dentro dele, e toda mudança regrava as três tabelas juntas, numa transação.
+// `versao` é o compare-and-set: duas abas (ou dois aparelhos) mexendo no mesmo
+// investimento não se sobrescrevem em silêncio — a segunda gravação recebe 409.
+//
+// As regras (classes, o que cada uma aceita, a venda que não passa do que a
+// pessoa tinha, os limites) são do motor (shared/motor/investimentos.ts), as
+// mesmas da tela. Os enums seguem os slugs do motor, em maiúsculas.
+//
+// Datas de operação, de cotação e o vencimento são DATE: um dia do calendário,
+// sem hora nem fuso — a data que a pessoa digitou é a que volta.
+// ----------------------------------------------------------------------------
+
+/// os slugs de CLASSES_INVESTIMENTO do motor; publicado, não muda
+enum ClasseInvestimento {
+  ACAO
+  FII
+  ETF
+  BDR
+  EXTERIOR
+  CRIPTO
+  TESOURO
+  RENDA_FIXA
+  FUNDO
+  PREVIDENCIA
+  OUTRO
+
+  @@map("classe_investimento")
+}
+
+/// como a renda fixa rende: taxa fixa, um percentual do CDI, ou Selic/IPCA mais um adicional
+enum Indexador {
+  PREFIXADO
+  CDI
+  SELIC
+  IPCA
+
+  @@map("indexador")
+}
+
+/// no modo valor, compra é aplicação e venda é resgate
+enum TipoLancamento {
+  COMPRA
+  VENDA
+  PROVENTO
+
+  @@map("tipo_lancamento")
+}
+
+model Investimento {
+  id String @id @default(uuid())
+
+  subscriberId String     @map("subscriber_id")
+  subscriber   Subscriber @relation(fields: [subscriberId], references: [id], onDelete: Cascade)
+
+  classe     ClasseInvestimento
+  /// o código de negociação, em maiúsculas (só nas classes de cotas)
+  codigo     String?
+  /// como a pessoa chama o investimento
+  nome       String?
+  /// slug de SUBTIPOS do motor (cdb, selic, vgbl…). TEXT, não enum, de propósito:
+  /// o catálogo cresce no motor sem precisar de migration
+  subtipo    String?
+  /// quem emitiu, como a pessoa digitou (só renda fixa)
+  emissor    String?
+  indexador  Indexador?
+  /// em fração: 1.1 = 110% do CDI; 0.125 = 12,5% ao ano; 0.06 = IPCA + 6%
+  taxa       Decimal?           @db.Decimal(10, 6)
+  vencimento DateTime?          @db.Date
+
+  /// compare-and-set: a gravação só vale se a versão ainda for a que foi lida, e sobe 1
+  versao Int @default(0)
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  lancamentos LancamentoInvestimento[]
+  cotacoes    CotacaoInvestimento[]
+
+  @@index([subscriberId, criadoEm])
+  @@map("investimentos")
+}
+
+/// uma operação: compra/venda de cotas (quantidade × preço + custos) ou, no modo
+/// valor e nos proventos, o dinheiro que entrou ou saiu (valor)
+model LancamentoInvestimento {
+  id String @id @default(uuid())
+
+  investimentoId String       @map("investimento_id")
+  investimento   Investimento @relation(fields: [investimentoId], references: [id], onDelete: Cascade)
+
+  tipo       TipoLancamento
+  data       DateTime       @db.Date
+  /// cripto vale frações de 8 casas
+  quantidade Decimal?       @db.Decimal(24, 8)
+  /// o preço de UMA unidade; cripto barata vale frações de centavo
+  preco      Decimal?       @db.Decimal(20, 8)
+  valor      Decimal?       @db.Decimal(12, 2)
+  /// as taxas da operação (corretagem, emolumentos)
+  custos     Decimal?       @db.Decimal(12, 2)
+
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@index([investimentoId, data])
+  @@map("lancamentos_investimento")
+}
+
+/// o preço de uma unidade (cotas) ou o saldo inteiro (valor) num dia; uma por dia
+model CotacaoInvestimento {
+  investimentoId String       @map("investimento_id")
+  investimento   Investimento @relation(fields: [investimentoId], references: [id], onDelete: Cascade)
+
+  data  DateTime @db.Date
+  valor Decimal  @db.Decimal(20, 8)
+
+  @@id([investimentoId, data])
+  @@map("cotacoes_investimento")
 }

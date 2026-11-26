@@ -9,6 +9,7 @@ import { CheckIn, type CheckInsRepository } from '../../check-ins';
 import { Divida, type DividasRepository } from '../../dividas';
 import { GastoFixo, type GastosFixosRepository } from '../../gastos-fixos';
 import { Subscriber, type SubscribersRepository } from '../../identidade';
+import { Investimento, type InvestimentosRepository } from '../../investimentos';
 import { Meta, type MetasRepository } from '../../metas';
 import { Grupo, type GruposRepository } from '../../organizacao';
 import { Perfil, type DadosPerfil, type PerfisRepository } from '../../perfil';
@@ -37,6 +38,7 @@ export interface RepositoriosDaConta {
   metas: MetasRepository;
   checkIns: CheckInsRepository;
   grupos: GruposRepository;
+  investimentos: InvestimentosRepository;
   ids: IdGenerator;
 }
 
@@ -79,6 +81,9 @@ const EM = {
   metaViagemPublicada: '2026-07-04T08:00:00.000Z',
   metaReserva: '2026-07-05T08:00:00.000Z',
   grupoInvestimento: '2026-07-06T08:00:00.000Z',
+  investimentoAcao: '2026-07-07T09:00:00.000Z',
+  investimentoAcaoProvento: '2026-07-07T09:05:00.000Z',
+  investimentoCdb: '2026-07-07T09:10:00.000Z',
   checkInJulho: '2026-08-01T12:00:00.000Z',
   checkInJulhoEnviado: '2026-08-01T12:01:00.000Z',
   checkInJulhoRespondido: '2026-08-03T20:00:00.000Z',
@@ -138,8 +143,9 @@ const comoJson = <T>(valor: T): T => JSON.parse(JSON.stringify(valor)) as T;
 /**
  * Uma conta com dado em todos os módulos: perfil, duas categorias personalizadas
  * (uma com gasto), um gasto do catálogo e um na personalizada, duas dívidas, duas
- * versões do plano, duas metas (uma publicada), dois check-ins (um respondido)
- * e um grupo do excedente com dois itens. Grava na ordem das FKs, como o app grava.
+ * versões do plano, duas metas (uma publicada), dois check-ins (um respondido),
+ * um grupo do excedente com dois itens e dois investimentos (uma ação com compra,
+ * provento e cotação; um CDB com uma aplicação). Grava na ordem das FKs, como o app grava.
  */
 export async function criarContaCompleta(r: RepositoriosDaConta, pessoa: PessoaDeTeste): Promise<ContaDeTeste> {
   const subscriberId = r.ids.generate();
@@ -256,6 +262,38 @@ export async function criarContaCompleta(r: RepositoriosDaConta, pessoa: PessoaD
       agora: em('grupoInvestimento'),
     }),
   ]);
+
+  // investimentos: o agregado viaja inteiro, com as operações e as cotações dentro
+  const hojeDosInvestimentos = '2026-07-07';
+  const acao = Investimento.criar({
+    id: r.ids.generate(),
+    subscriberId,
+    dados: { classe: 'acao', codigo: 'ABCD3', nome: 'Empresa de teste' },
+    lancamento: {
+      id: r.ids.generate(),
+      dados: { tipo: 'compra', data: '2026-07-01', quantidade: 10, preco: 32.15, custos: 4.9 },
+    },
+    cotacao: { data: '2026-07-07', valor: 33.5 },
+    hoje: hojeDosInvestimentos,
+    agora: em('investimentoAcao'),
+  });
+  acao.registrarLancamento(
+    r.ids.generate(),
+    { tipo: 'provento', data: '2026-07-05', valor: 8.5 },
+    hojeDosInvestimentos,
+    em('investimentoAcaoProvento'),
+  );
+  await r.investimentos.save(acao);
+  await r.investimentos.save(
+    Investimento.criar({
+      id: r.ids.generate(),
+      subscriberId,
+      dados: { classe: 'renda_fixa', subtipo: 'cdb', emissor: 'Emissor de teste', indexador: 'cdi', taxa: 1.1, vencimento: '2028-01-03' },
+      lancamento: { id: r.ids.generate(), dados: { tipo: 'compra', data: '2026-07-02', valor: 5000 } },
+      hoje: hojeDosInvestimentos,
+      agora: em('investimentoCdb'),
+    }),
+  );
 
   const julho = CheckIn.abrir({ id: r.ids.generate(), subscriberId, competencia: '2026-07', agora: em('checkInJulho') });
   julho.marcarEnviado(em('checkInJulhoEnviado'));
@@ -375,12 +413,47 @@ export function exportacaoEsperada(pessoa: PessoaDeTeste, exportadoEm: Date): Da
         ],
       },
     ],
+    // ordem de criação; sem ids nem versão, com null no opcional ausente
+    investimentos: [
+      {
+        classe: 'acao',
+        codigo: 'ABCD3',
+        nome: 'Empresa de teste',
+        subtipo: null,
+        emissor: null,
+        indexador: null,
+        taxa: null,
+        vencimento: null,
+        criadoEm: em('investimentoAcao'),
+        atualizadoEm: em('investimentoAcaoProvento'),
+        lancamentos: [
+          { tipo: 'compra', data: '2026-07-01', quantidade: 10, preco: 32.15, valor: null, custos: 4.9 },
+          { tipo: 'provento', data: '2026-07-05', quantidade: null, preco: null, valor: 8.5, custos: null },
+        ],
+        cotacoes: [{ data: '2026-07-07', valor: 33.5 }],
+      },
+      {
+        classe: 'renda_fixa',
+        codigo: null,
+        nome: null,
+        subtipo: 'cdb',
+        emissor: 'Emissor de teste',
+        indexador: 'cdi',
+        taxa: 1.1,
+        vencimento: '2028-01-03',
+        criadoEm: em('investimentoCdb'),
+        atualizadoEm: em('investimentoCdb'),
+        lancamentos: [{ tipo: 'compra', data: '2026-07-02', quantidade: null, preco: null, valor: 5000, custos: null }],
+        cotacoes: [],
+      },
+    ],
   };
 }
 
 /** Quanto de cada módulo existe pra pessoa, lido pelos próprios repositórios. */
 export async function retratoDa(r: RepositoriosDaConta, subscriberId: string) {
   const tudo = { limit: MAX_PAGE_LIMIT };
+  const investimentos = await r.investimentos.listBySubscriber(subscriberId);
   return {
     conta: (await r.subscribers.findById(subscriberId)) !== null,
     perfil: await r.perfis.exists(subscriberId),
@@ -394,6 +467,10 @@ export async function retratoDa(r: RepositoriosDaConta, subscriberId: string) {
     // os itens só existem dentro do grupo: contados pelo agregado, porque é assim
     // que o repositório os entrega (e é o que um cascade esquecido deixaria pra trás)
     itensDeGrupo: (await r.grupos.listBySubscriber(subscriberId)).reduce((total, g) => total + g.itens.length, 0),
+    investimentos: await r.investimentos.countBySubscriber(subscriberId),
+    // operações e cotações, idem: só existem dentro do investimento
+    operacoesDeInvestimento: investimentos.reduce((total, i) => total + i.lancamentos.length, 0),
+    cotacoesDeInvestimento: investimentos.reduce((total, i) => total + i.cotacoes.length, 0),
   };
 }
 
@@ -408,6 +485,9 @@ export const CONTA_COMPLETA: Awaited<ReturnType<typeof retratoDa>> = {
   checkIns: 2,
   grupos: 1,
   itensDeGrupo: 2,
+  investimentos: 2,
+  operacoesDeInvestimento: 3,
+  cotacoesDeInvestimento: 1,
 };
 
 export const CONTA_APAGADA: Awaited<ReturnType<typeof retratoDa>> = {
@@ -421,6 +501,9 @@ export const CONTA_APAGADA: Awaited<ReturnType<typeof retratoDa>> = {
   checkIns: 0,
   grupos: 0,
   itensDeGrupo: 0,
+  investimentos: 0,
+  operacoesDeInvestimento: 0,
+  cotacoesDeInvestimento: 0,
 };
 
 /** Todas as chaves de um JSON, em qualquer profundidade. */
@@ -446,6 +529,8 @@ export const CAMPOS_INTERNOS = [
   'subscriberId',
   'profileId',
   'categoriaId',
+  'investimentoId',
+  'lancamentoId',
   'tokenHash',
   'token',
   'tokenExpiraEm',
@@ -517,6 +602,7 @@ export function describePrivacidadeContract(nome: string, setup: () => Promise<P
           metas: [],
           checkIns: [],
           grupos: [],
+          investimentos: [],
         });
       });
 

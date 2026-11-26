@@ -49,7 +49,8 @@ describe('e2e (Postgres)', () => {
       checkIns: await p.checkIn.count({ where: doBruno }),
       grupos: await p.grupo.count({ where: doBruno }),
       itensGrupo: await p.itemGrupo.count({ where: doBruno }),
-    }).toEqual({ profiles: 1, gastosFixos: 2, dividas: 0, plans: 1, goals: 1, checkIns: 1, grupos: 1, itensGrupo: 1 });
+      investimentos: await p.investimento.count({ where: doBruno }),
+    }).toEqual({ profiles: 1, gastosFixos: 2, dividas: 0, plans: 1, goals: 1, checkIns: 1, grupos: 1, itensGrupo: 1, investimentos: 0 });
 
     // os itens contados à parte: a exclusão apaga item antes de grupo, e uma linha
     // de itens_grupo órfã não apareceria na contagem de grupos
@@ -62,7 +63,24 @@ describe('e2e (Postgres)', () => {
       checkIns: await p.checkIn.count({ where: deOutros }),
       grupos: await p.grupo.count({ where: deOutros }),
       itensGrupo: await p.itemGrupo.count({ where: deOutros }),
-    }).toEqual({ profiles: 0, gastosFixos: 0, dividas: 0, plans: 0, goals: 0, checkIns: 0, grupos: 0, itensGrupo: 0 });
+      investimentos: await p.investimento.count({ where: deOutros }),
+      // de qualquer investimento: a ação e o CDB da Ana levaram as operações e a cotação junto
+      lancamentosInvestimento: await p.lancamentoInvestimento.count(),
+      cotacoesInvestimento: await p.cotacaoInvestimento.count(),
+    }).toEqual({
+      profiles: 0,
+      gastosFixos: 0,
+      dividas: 0,
+      plans: 0,
+      goals: 0,
+      checkIns: 0,
+      grupos: 0,
+      itensGrupo: 0,
+      investimentos: 0,
+      lancamentosInvestimento: 0,
+      cotacoesInvestimento: 0,
+    });
+
 
     // o catálogo inteiro, e nenhuma personalizada (a "Clube" da Ana foi junto)
     expect(await p.categoriaGastoFixo.count()).toBe(CATEGORIAS.length);

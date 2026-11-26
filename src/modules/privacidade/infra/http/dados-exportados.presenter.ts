@@ -92,6 +92,28 @@ export function presentDadosExportados(dados: DadosExportados) {
       criadoEm: g.criadoEm.toISOString(),
       itens: g.itens.map((item) => ({ nome: item.nome, valor: item.valor })),
     })),
+    // as datas das operações e das cotações já são "AAAA-MM-DD" (um dia, não um instante)
+    investimentos: dados.investimentos.map((i) => ({
+      classe: i.classe,
+      codigo: i.codigo,
+      nome: i.nome,
+      subtipo: i.subtipo,
+      emissor: i.emissor,
+      indexador: i.indexador,
+      taxa: i.taxa,
+      vencimento: i.vencimento,
+      criadoEm: i.criadoEm.toISOString(),
+      atualizadoEm: i.atualizadoEm.toISOString(),
+      lancamentos: i.lancamentos.map((l) => ({
+        tipo: l.tipo,
+        data: l.data,
+        quantidade: l.quantidade,
+        preco: l.preco,
+        valor: l.valor,
+        custos: l.custos,
+      })),
+      cotacoes: i.cotacoes.map((c) => ({ data: c.data, valor: c.valor })),
+    })),
   };
 }
 

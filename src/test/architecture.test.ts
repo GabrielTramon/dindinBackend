@@ -20,6 +20,8 @@ const GRAFO: Record<string, readonly string[]> = {
   planos: [],
   // organizacao só GUARDA a árvore de grupos: quem calcula a base (o excedente) é o motor, no cliente
   organizacao: [],
+  // investimentos só depende do motor: as regras (classes, sequência das operações, limites) são de lá
+  investimentos: [],
   'gastos-fixos': ['categorias'],
   perfil: ['categorias', 'gastos-fixos', 'dividas'],
   'check-ins': ['planos', 'identidade'],
@@ -34,6 +36,8 @@ const GRAFO: Record<string, readonly string[]> = {
     'check-ins',
     // exportar e excluir tudo (LGPD) alcança a árvore de grupos também
     'organizacao',
+    // e os investimentos, com as operações e as cotações
+    'investimentos',
   ],
 };
 

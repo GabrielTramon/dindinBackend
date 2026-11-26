@@ -28,6 +28,67 @@ export function validateField<S extends z.ZodType>(schema: S, value: unknown, fi
   throw new ValidationError(message, { [path]: message });
 }
 
+/** A frase de cima quando a entrada tem campo errado; o `details` diz quais (a mesma da validação HTTP). */
+export const CONFIRA_OS_CAMPOS = 'Confira os campos destacados.';
+
+/**
+ * Junta as mensagens de TODOS os campos errados antes de recusar — de um schema
+ * ou de várias partes do mesmo pedido (os dados, a primeira operação, a
+ * cotação) —, pra tela destacar tudo de uma vez em vez de um campo por envio.
+ *
+ * A chave é `prefixo` + o caminho do zod unido por "." (prefixo "lancamento."
+ * + ["quantidade"] → "lancamento.quantidade"). Fica a primeira mensagem de
+ * cada campo, como na validação HTTP.
+ */
+export class FieldErrors {
+  private readonly details: Record<string, string> = {};
+
+  /**
+   * Valida com o schema e devolve o valor já normalizado (o que o schema
+   * transforma: maiúsculas, espaços, "" → ausente). Quando algum campo não
+   * passa, guarda as mensagens e devolve `{ ok: false }`.
+   */
+  check<S extends z.ZodType>(schema: S, value: unknown, prefix = ''): { ok: true; data: z.output<S> } | { ok: false } {
+    const result = schema.safeParse(value);
+    if (result.success) return { ok: true, data: result.data };
+    for (const issue of result.error.issues) {
+      const path = issue.path.map(String).join('.');
+      // erro do objeto inteiro (sem caminho) fica no próprio prefixo, ou em "_"
+      this.add(path ? `${prefix}${path}` : prefix.replace(/\.$/, '') || '_', issue.message);
+    }
+    return { ok: false };
+  }
+
+  /** Mensagem que o schema não sabe dar (ex.: data depois de hoje); campo que já tem mensagem fica com a dele. */
+  add(field: string, message: string): void {
+    if (!(field in this.details)) this.details[field] = message;
+  }
+
+  has(field: string): boolean {
+    return field in this.details;
+  }
+
+  /** @throws ValidationError('Confira os campos destacados.', details) quando juntou alguma mensagem */
+  throwIfAny(): void {
+    if (Object.keys(this.details).length > 0) throw new ValidationError(CONFIRA_OS_CAMPOS, { ...this.details });
+  }
+}
+
+/**
+ * Valida com um schema zod e devolve o valor já normalizado. Diferente de
+ * `validateField`, recusa com TODAS as mensagens, uma por campo (ver FieldErrors).
+ *
+ * @throws ValidationError('Confira os campos destacados.', details)
+ */
+export function validateAll<S extends z.ZodType>(schema: S, value: unknown, prefix = ''): z.output<S> {
+  const errors = new FieldErrors();
+  const result = errors.check(schema, value, prefix);
+  if (result.ok) return result.data;
+  errors.throwIfAny();
+  // o zod sempre explica a recusa com pelo menos uma mensagem; isto não acontece
+  throw new ValidationError(CONFIRA_OS_CAMPOS);
+}
+
 /** Tira espaço das pontas e junta espaços repetidos: "  Clube   do  bairro " → "Clube do bairro". */
 export function normalizeName(value: string): string {
   return value.trim().replace(/\s+/g, ' ');

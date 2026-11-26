@@ -28,6 +28,8 @@ import type { GastosFixosRepository } from '../modules/gastos-fixos';
 import { InMemoryGastosFixosRepository, PrismaGastosFixosRepository } from '../modules/gastos-fixos/infra';
 import type { SubscribersRepository } from '../modules/identidade';
 import { InMemorySubscribersRepository, PrismaSubscribersRepository } from '../modules/identidade/infra';
+import type { InvestimentosRepository } from '../modules/investimentos';
+import { InMemoryInvestimentosRepository, PrismaInvestimentosRepository } from '../modules/investimentos/infra';
 import type { MetasRepository } from '../modules/metas';
 import { InMemoryMetasRepository, PrismaMetasRepository } from '../modules/metas/infra';
 import type { GruposRepository } from '../modules/organizacao';
@@ -65,6 +67,7 @@ export interface Repositories {
   metas: MetasRepository;
   checkIns: CheckInsRepository;
   grupos: GruposRepository;
+  investimentos: InvestimentosRepository;
 }
 
 export interface Services {
@@ -111,6 +114,7 @@ function createPrismaRepositories(db: PrismaDatabase): Repositories {
     metas: new PrismaMetasRepository(db),
     checkIns: new PrismaCheckInsRepository(db),
     grupos: new PrismaGruposRepository(db),
+    investimentos: new PrismaInvestimentosRepository(db),
   };
 }
 
@@ -150,6 +154,8 @@ function createInMemoryRepositories(): Repositories {
     // sem callback: a única FK de grupos é o dono, e quem chega aqui já passou
     // pelo requireAuth, que confere se a conta existe
     grupos: new InMemoryGruposRepository(),
+    // idem: o investimento só aponta pro dono (operações e cotações moram dentro dele)
+    investimentos: new InMemoryInvestimentosRepository(),
   };
 }
 

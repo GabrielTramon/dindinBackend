@@ -4,6 +4,7 @@ import { createCheckInsModule } from '../modules/check-ins/infra';
 import { createDividasModule } from '../modules/dividas/infra';
 import { createGastosFixosModule } from '../modules/gastos-fixos/infra';
 import { createIdentidadeModule } from '../modules/identidade/infra';
+import { createInvestimentosModule } from '../modules/investimentos/infra';
 import { createMetasModule } from '../modules/metas/infra';
 import { createOrganizacaoModule } from '../modules/organizacao/infra';
 import { createPerfilModule } from '../modules/perfil/infra';
@@ -85,6 +86,10 @@ export function mountModules(api: Router, container: Container): void {
   // é o mesmo do localStorage e é o que faz a árvore sobreviver ao round-trip.
   api.use(createOrganizacaoModule({ ...common, grupos: r.grupos }).router);
 
+  // investimentos também não depende de ninguém: as regras são do motor. Só com conta
+  // (todas as rotas exigem sessão); a transação embrulha cada leitura + compare-and-set
+  api.use(createInvestimentosModule({ ...common, transactions: s.transactions, investimentos: r.investimentos }).router);
+
   api.use(
     createPrivacidadeModule({
       clock: s.clock,
@@ -99,6 +104,7 @@ export function mountModules(api: Router, container: Container): void {
       metas: r.metas,
       checkIns: r.checkIns,
       grupos: r.grupos,
+      investimentos: r.investimentos,
     }).router,
   );
 }

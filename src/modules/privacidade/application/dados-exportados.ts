@@ -1,4 +1,5 @@
 import type { TipoDivida } from '../../dividas';
+import type { ClasseInvestimento, Indexador, TipoLancamento } from '../../investimentos';
 import type { DadosPerfil } from '../../perfil';
 import type { PerfilDoMotor, PlanoDoMotor } from '../../planos';
 
@@ -11,7 +12,8 @@ import type { PerfilDoMotor, PlanoDoMotor } from '../../planos';
     categoria pelo nome, e o plano e o check-in já se identificam pela versão e
     pela competência. Vale também pro id que veio do cliente (grupos, itens e
     os potes da meta — estes em todo lugar onde a meta aparece: no perfil e na
-    entrada e no resultado de cada versão do plano);
+    entrada e no resultado de cada versão do plano) e pro dos investimentos e
+    das operações deles;
   - hash da senha (nem se ela existe) e hash e validade do link do e-mail:
     segredo de autenticação, não dado útil;
   - qualquer coisa de outra pessoa. O catálogo de categorias é de todo mundo e
@@ -126,6 +128,46 @@ export interface GrupoExportado {
   itens: ItemGrupoExportado[];
 }
 
+/** Uma operação de um investimento: compra, venda ou provento (no modo valor, aplicação e resgate). */
+export interface LancamentoExportado {
+  tipo: TipoLancamento;
+  /** "AAAA-MM-DD": o dia que a pessoa informou */
+  data: string;
+  quantidade: number | null;
+  preco: number | null;
+  valor: number | null;
+  custos: number | null;
+}
+
+/** O preço de uma unidade (cotas) ou o saldo inteiro (valor) num dia. */
+export interface CotacaoExportada {
+  data: string;
+  valor: number;
+}
+
+/*
+  Um investimento, com as operações e as cotações dentro dele. Sem o id do
+  investimento nem o das operações (chave, não informação), sem a versão do
+  compare-and-set (é do servidor) e com `null` no opcional ausente, como as
+  dívidas: no arquivo, `null` é mais legível do que a chave sumir.
+*/
+export interface InvestimentoExportado {
+  classe: ClasseInvestimento;
+  codigo: string | null;
+  nome: string | null;
+  subtipo: string | null;
+  emissor: string | null;
+  indexador: Indexador | null;
+  taxa: number | null;
+  vencimento: string | null;
+  criadoEm: Date;
+  atualizadoEm: Date;
+  /** na ordem do motor: por data; no mesmo dia, compra → venda → provento */
+  lancamentos: LancamentoExportado[];
+  /** por data */
+  cotacoes: CotacaoExportada[];
+}
+
 export interface DadosExportados {
   exportadoEm: Date;
   conta: ContaExportada;
@@ -144,4 +186,6 @@ export interface DadosExportados {
   checkIns: CheckInExportado[];
   /** a árvore do excedente, na ordem em que a pessoa organizou */
   grupos: GrupoExportado[];
+  /** ordem de criação */
+  investimentos: InvestimentoExportado[];
 }

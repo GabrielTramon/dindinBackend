@@ -7,6 +7,7 @@ import { InMemoryCheckInsRepository } from '../../../check-ins/infra';
 import { InMemoryDividasRepository } from '../../../dividas/infra';
 import { InMemoryGastosFixosRepository } from '../../../gastos-fixos/infra';
 import { InMemorySubscribersRepository } from '../../../identidade/infra';
+import { InMemoryInvestimentosRepository } from '../../../investimentos/infra';
 import { InMemoryMetasRepository } from '../../../metas/infra';
 import { InMemoryGruposRepository } from '../../../organizacao/infra';
 import { InMemoryPerfisRepository } from '../../../perfil/infra';
@@ -52,6 +53,7 @@ function repositoriosEmMemoria(): RepositoriosDaConta {
     metas: new InMemoryMetasRepository(),
     checkIns: new InMemoryCheckInsRepository({ subscriberExists: contaExiste }),
     grupos: new InMemoryGruposRepository(),
+    investimentos: new InMemoryInvestimentosRepository(),
     ids: kit.ids,
   };
 }

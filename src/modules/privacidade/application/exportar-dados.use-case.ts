@@ -7,6 +7,7 @@ import type { CheckInsRepository } from '../../check-ins';
 import type { DividasRepository } from '../../dividas';
 import type { GastosFixosRepository } from '../../gastos-fixos';
 import type { SubscribersRepository } from '../../identidade';
+import type { InvestimentosRepository } from '../../investimentos';
 import type { MetasRepository } from '../../metas';
 import type { GruposRepository } from '../../organizacao';
 import type { DadosPerfil, PerfisRepository } from '../../perfil';
@@ -60,6 +61,7 @@ export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosEx
     private readonly metas: MetasRepository,
     private readonly checkIns: CheckInsRepository,
     private readonly grupos: GruposRepository,
+    private readonly investimentos: InvestimentosRepository,
     private readonly clock: Clock,
   ) {}
 
@@ -69,7 +71,7 @@ export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosEx
     if (!conta) throw new NotFoundError('Conta não encontrada.');
 
     // toda consulta é escopada pelo dono: dado de outra pessoa não tem como entrar
-    const [perfil, gastos, visiveis, dividas, versoes, metas, checkIns, grupos] = await Promise.all([
+    const [perfil, gastos, visiveis, dividas, versoes, metas, checkIns, grupos, investimentos] = await Promise.all([
       this.perfis.findBySubscriberId(subscriberId),
       this.gastosFixos.listBySubscriber(subscriberId),
       this.categorias.listVisible(subscriberId),
@@ -78,6 +80,7 @@ export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosEx
       this.metas.listBySubscriber(subscriberId),
       todasAsPaginas((page) => this.checkIns.list(subscriberId, page)),
       this.grupos.listBySubscriber(subscriberId),
+      this.investimentos.listBySubscriber(subscriberId),
     ]);
 
     const nomeDaCategoria = new Map(visiveis.map((c) => [c.id, c.nome]));
@@ -155,6 +158,29 @@ export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosEx
         doSistema: g.doSistema,
         criadoEm: g.criadoEm,
         itens: g.itens.map((item) => ({ nome: item.nome, valor: item.valor })),
+      })),
+      // campo a campo, na ordem de criação; sem o id do investimento e das operações
+      // e sem a versão (ver o cabeçalho de dados-exportados.ts)
+      investimentos: investimentos.map((i) => ({
+        classe: i.classe,
+        codigo: i.codigo ?? null,
+        nome: i.nome ?? null,
+        subtipo: i.subtipo ?? null,
+        emissor: i.emissor ?? null,
+        indexador: i.indexador ?? null,
+        taxa: i.taxa ?? null,
+        vencimento: i.vencimento ?? null,
+        criadoEm: i.criadoEm,
+        atualizadoEm: i.atualizadoEm,
+        lancamentos: i.lancamentos.map((l) => ({
+          tipo: l.tipo,
+          data: l.data,
+          quantidade: l.quantidade ?? null,
+          preco: l.preco ?? null,
+          valor: l.valor ?? null,
+          custos: l.custos ?? null,
+        })),
+        cotacoes: i.cotacoes.map((c) => ({ data: c.data, valor: c.valor })),
       })),
     };
   }

@@ -9,6 +9,7 @@ import { InMemoryCheckInsRepository } from '../../check-ins/infra';
 import { InMemoryDividasRepository } from '../../dividas/infra';
 import { InMemoryGastosFixosRepository } from '../../gastos-fixos/infra';
 import { InMemorySubscribersRepository } from '../../identidade/infra';
+import { InMemoryInvestimentosRepository } from '../../investimentos/infra';
 import { InMemoryMetasRepository } from '../../metas/infra';
 import { InMemoryGruposRepository } from '../../organizacao/infra';
 import { InMemoryPerfisRepository } from '../../perfil/infra';
@@ -28,7 +29,7 @@ import {
 } from './privacidade.contract';
 
 /*
-  Casos de uso com os repositórios em memória DE VERDADE dos oito módulos,
+  Casos de uso com os repositórios em memória DE VERDADE dos dez módulos,
   ligados como o container liga: categoria em uso = tem gasto (o Restrict de
   gastos_fixos.categoria_id); gasto e dívida exigem perfil; perfil e check-in
   exigem conta. Sem essas ligações, a ordem errada da exclusão passaria calada.
@@ -56,6 +57,7 @@ function montar(
   const metas = new InMemoryMetasRepository();
   const checkIns = new InMemoryCheckInsRepository({ subscriberExists: contaExiste });
   const grupos = new InMemoryGruposRepository();
+  const investimentos = new InMemoryInvestimentosRepository();
 
   // os casos de uso recebem as versões que registram chamadas; as ligações acima usam as originais
   const usado = <T extends object>(nome: string, alvo: T): T => (log ? gravando(nome, alvo, log) : alvo);
@@ -70,6 +72,7 @@ function montar(
     metas,
     checkIns,
     grupos,
+    investimentos,
     ids,
     clock,
     exportar: new ExportarDadosUseCase(
@@ -82,6 +85,7 @@ function montar(
       usado('metas', metas),
       usado('checkIns', checkIns),
       usado('grupos', grupos),
+      usado('investimentos', investimentos),
       clock,
     ),
     excluir: new ExcluirContaUseCase(
@@ -94,6 +98,7 @@ function montar(
       usado('metas', metas),
       usado('checkIns', checkIns),
       usado('grupos', grupos),
+      usado('investimentos', investimentos),
       transactions,
     ),
   };
@@ -143,8 +148,10 @@ describe('ExcluirContaUseCase — só em memória', () => {
       'versoesPlano.deleteAllBySubscriber',
       'metas.deleteAllBySubscriber',
       'checkIns.deleteAllBySubscriber',
-      // grupos (e os itens dentro deles) antes do subscriber, que é a raiz de todas as FKs
+      // grupos (e os itens dentro deles) e investimentos (com operações e cotações)
+      // antes do subscriber, que é a raiz de todas as FKs
       'grupos.deleteAllBySubscriber',
+      'investimentos.deleteAllBySubscriber',
       'subscribers.delete',
       'run:fim',
     ]);

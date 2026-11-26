@@ -65,6 +65,7 @@ export const PASSOS_DO_FLUXO = [
   'plano novo não reescreve o passado: o check-in de agosto continua igual',
   'PUT /organizacao guarda a árvore de grupos, e o PUT seguinte substitui ela inteira',
   'o que a Ana já tem guardado entra na meta, em potes: volta igual e o plano tira isso do fôlego e da reserva',
+  'investimentos: a Ana registra uma ação e um CDB, com operações e cotação; vender mais do que tem é 422 e o Bruno não enxerga nada dela',
   'job do dia 1 abre setembro e manda o e-mail com descadastro no fragmento; rodar de novo não duplica',
   'descadastro pelo link do e-mail: sessão não serve como token; o do e-mail vale e é idempotente',
   'GET /me/exportar traz tudo da Ana e nada do Bruno',
@@ -182,6 +183,7 @@ export interface RetratoDaConta {
   grupos: number;
   /** contados à parte do grupo: é o que um cascade esquecido deixaria pra trás */
   itensDeGrupo: number;
+  investimentos: number;
 }
 
 export const CONTA_INEXISTENTE: RetratoDaConta = {
@@ -195,11 +197,12 @@ export const CONTA_INEXISTENTE: RetratoDaConta = {
   categoriasPersonalizadas: 0,
   grupos: 0,
   itensDeGrupo: 0,
+  investimentos: 0,
 };
 
 export async function retratoDaConta(r: Repositories, subscriberId: string): Promise<RetratoDaConta> {
   const pagina = { limit: MAX_PAGE_LIMIT, cursor: null };
-  const [conta, perfil, gastos, dividas, planos, metas, checkIns, categorias, grupos] = await Promise.all([
+  const [conta, perfil, gastos, dividas, planos, metas, checkIns, categorias, grupos, investimentos] = await Promise.all([
     r.subscribers.findById(subscriberId),
     r.perfis.exists(subscriberId),
     r.gastosFixos.listBySubscriber(subscriberId),
@@ -209,6 +212,7 @@ export async function retratoDaConta(r: Repositories, subscriberId: string): Pro
     r.checkIns.list(subscriberId, pagina),
     r.categorias.listVisible(subscriberId),
     r.grupos.listBySubscriber(subscriberId),
+    r.investimentos.listBySubscriber(subscriberId),
   ]);
   return {
     conta: conta !== null,
@@ -221,6 +225,7 @@ export async function retratoDaConta(r: Repositories, subscriberId: string): Pro
     categoriasPersonalizadas: categorias.filter((c) => !c.ehDoCatalogo).length,
     grupos: grupos.length,
     itensDeGrupo: grupos.reduce((total, grupo) => total + grupo.itens.length, 0),
+    investimentos: investimentos.length,
   };
 }
 
@@ -409,6 +414,8 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
   let perfilComRitmo: unknown;
   /** o corpo do check-in de agosto, pra provar que uma versão nova de plano não o reescreve */
   let checkInDeAgosto: unknown;
+  /** os ids dos investimentos da Ana: não podem aparecer na exportação */
+  let investimentosDaAna = { acao: '', cdb: '' };
 
   await passo('a API está de pé e a persistência responde', async () => {
     await api.chamar('anonimo', 'get', '/api/health', { status: 200 });
@@ -1181,6 +1188,127 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
     expect(mesma.body.versao).toBe(5);
   });
 
+  await passo(
+    'investimentos: a Ana registra uma ação e um CDB, com operações e cotação; vender mais do que tem é 422 e o Bruno não enxerga nada dela',
+    async () => {
+      /*
+        Só com conta. O relógio está em 17/09/2026 (São Paulo): as datas das
+        operações vão até hoje. Toda mudança dentro de um investimento devolve
+        ele inteiro, e a lista é o mesmo formato — o que a tela guarda.
+      */
+      const s = ana.sessao;
+      const vazio = await api.chamar('ana', 'get', '/investimentos', { sessao: s, status: 200 });
+      expect(vazio.headers['cache-control']).toBe('private, no-store');
+      expect(vazio.body).toEqual({ items: [] });
+
+      // a ação nasce com a primeira compra, no mesmo pedido
+      const criada = await api.chamar('ana', 'post', '/investimentos', {
+        sessao: s,
+        corpo: {
+          classe: 'acao',
+          codigo: ' abcd3 ',
+          nome: 'Empresa de teste',
+          lancamento: { tipo: 'compra', data: '2026-09-01', quantidade: 10, preco: 32.15, custos: 4.9 },
+        },
+        status: 201,
+      });
+      const idDaAcao = criada.body.id as string;
+      expect(criada.headers.location).toBe(`/api/v1/investimentos/${idDaAcao}`);
+      expect(criada.body).toMatchObject({
+        classe: 'acao',
+        codigo: 'ABCD3',
+        nome: 'Empresa de teste',
+        subtipo: null,
+        taxa: null,
+        cotacoes: [],
+        lancamentos: [{ tipo: 'compra', data: '2026-09-01', quantidade: 10, preco: 32.15, valor: null, custos: 4.9 }],
+      });
+      expect(criada.body).not.toHaveProperty('versao');
+
+      const comProvento = await api.chamar('ana', 'post', `/investimentos/${idDaAcao}/lancamentos`, {
+        sessao: s,
+        corpo: { tipo: 'provento', data: '2026-09-10', valor: 8.5 },
+        status: 201,
+      });
+      const idDoProvento = comProvento.body.lancamentos.find((l: { tipo: string }) => l.tipo === 'provento').id as string;
+      expect(comProvento.headers.location).toBe(`/api/v1/investimentos/${idDaAcao}/lancamentos/${idDoProvento}`);
+
+      const comVenda = await api.chamar('ana', 'post', `/investimentos/${idDaAcao}/lancamentos`, {
+        sessao: s,
+        corpo: { tipo: 'venda', data: '2026-09-15', quantidade: 4, preco: 35, custos: 4.9 },
+        status: 201,
+      });
+      expect(comVenda.body.lancamentos.map((l: { tipo: string }) => l.tipo)).toEqual(['compra', 'provento', 'venda']);
+
+      // vender mais do que tem: a frase do motor (a mesma da tela), no campo da quantidade
+      const demais = await api.chamar('ana', 'post', `/investimentos/${idDaAcao}/lancamentos`, {
+        sessao: s,
+        corpo: { tipo: 'venda', data: '2026-09-16', quantidade: 7, preco: 36 },
+        status: 422,
+      });
+      expect(demais.body.error).toMatchObject({
+        code: 'REGRA_DE_NEGOCIO',
+        message: 'Em 16/09/2026 você tinha 6 e a venda é de 7.',
+        details: { quantidade: 'Em 16/09/2026 você tinha 6 e a venda é de 7.' },
+      });
+
+      const cotada = await api.chamar('ana', 'put', `/investimentos/${idDaAcao}/cotacoes/2026-09-17`, {
+        sessao: s,
+        corpo: { valor: 35.2 },
+        status: 200,
+      });
+      expect(cotada.body.cotacoes).toEqual([{ data: '2026-09-17', valor: 35.2 }]);
+      expect(cotada.body.lancamentos).toEqual(comVenda.body.lancamentos);
+
+      // o CDB: renda fixa a 110% do CDI, com a aplicação no mesmo pedido. Um segundo depois:
+      // no mesmo instante a ordem de criação desempata pelo id (UUID), e o passo quer a ordem certa
+      clock.advance(1_000);
+      const cdb = await api.chamar('ana', 'post', '/investimentos', {
+        sessao: s,
+        corpo: {
+          classe: 'renda_fixa',
+          subtipo: 'cdb',
+          emissor: 'Emissor de teste',
+          indexador: 'cdi',
+          taxa: 1.1,
+          vencimento: '2028-01-03',
+          lancamento: { tipo: 'compra', data: '2026-09-02', valor: 5000 },
+        },
+        status: 201,
+      });
+      expect(cdb.body).toMatchObject({
+        classe: 'renda_fixa',
+        codigo: null,
+        indexador: 'cdi',
+        taxa: 1.1,
+        vencimento: '2028-01-03',
+        lancamentos: [{ tipo: 'compra', data: '2026-09-02', quantidade: null, preco: null, valor: 5000, custos: null }],
+      });
+      investimentosDaAna = { acao: idDaAcao, cdb: cdb.body.id };
+
+      // a lista: na ordem de criação, cada um exatamente como a última resposta dele
+      const lista = await api.chamar('ana', 'get', '/investimentos', { sessao: s, status: 200 });
+      expect(lista.body.items).toEqual([cotada.body, cdb.body]);
+
+      // pro Bruno, o investimento da Ana não existe (404, igual a inexistente), e a lista dele é vazia
+      const b = bruno.sessao;
+      await api.chamar('bruno', 'patch', `/investimentos/${idDaAcao}`, { sessao: b, corpo: { nome: 'Do Bruno' }, status: 404 });
+      await api.chamar('bruno', 'post', `/investimentos/${idDaAcao}/lancamentos`, {
+        sessao: b,
+        corpo: { tipo: 'provento', data: '2026-09-10', valor: 1 },
+        status: 404,
+      });
+      await api.chamar('bruno', 'put', `/investimentos/${idDaAcao}/cotacoes/2026-09-17`, { sessao: b, corpo: { valor: 1 }, status: 404 });
+      await api.chamar('bruno', 'delete', `/investimentos/${idDaAcao}/lancamentos/${idDoProvento}`, { sessao: b, status: 404 });
+      await api.chamar('bruno', 'delete', `/investimentos/${idDaAcao}`, { sessao: b, status: 404 });
+      expect((await api.chamar('bruno', 'get', '/investimentos', { sessao: b, status: 200 })).body).toEqual({ items: [] });
+
+      // e nada da Ana mudou
+      expect((await api.chamar('ana', 'get', '/investimentos', { sessao: s, status: 200 })).body).toEqual(lista.body);
+      await api.chamar('anonimo', 'get', '/investimentos', { status: 401 });
+    },
+  );
+
   await passo('job do dia 1 abre setembro e manda o e-mail com descadastro no fragmento; rodar de novo não duplica', async () => {
     // 00:30 do dia 1 em São Paulo
     clock.set('2026-10-01T03:30:00.000Z');
@@ -1295,6 +1423,45 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
       },
     ]);
 
+    // os investimentos, na ordem de criação, com as operações e as cotações — sem
+    // o id deles nem o das operações, e sem a versão (que é do servidor)
+    expect(dados.investimentos).toEqual([
+      {
+        classe: 'acao',
+        codigo: 'ABCD3',
+        nome: 'Empresa de teste',
+        subtipo: null,
+        emissor: null,
+        indexador: null,
+        taxa: null,
+        vencimento: null,
+        criadoEm: expect.any(String),
+        atualizadoEm: expect.any(String),
+        lancamentos: [
+          { tipo: 'compra', data: '2026-09-01', quantidade: 10, preco: 32.15, valor: null, custos: 4.9 },
+          { tipo: 'provento', data: '2026-09-10', quantidade: null, preco: null, valor: 8.5, custos: null },
+          { tipo: 'venda', data: '2026-09-15', quantidade: 4, preco: 35, valor: null, custos: 4.9 },
+        ],
+        cotacoes: [{ data: '2026-09-17', valor: 35.2 }],
+      },
+      {
+        classe: 'renda_fixa',
+        codigo: null,
+        nome: null,
+        subtipo: 'cdb',
+        emissor: 'Emissor de teste',
+        indexador: 'cdi',
+        taxa: 1.1,
+        vencimento: '2028-01-03',
+        criadoEm: expect.any(String),
+        atualizadoEm: expect.any(String),
+        lancamentos: [{ tipo: 'compra', data: '2026-09-02', quantidade: null, preco: null, valor: 5000, custos: null }],
+        cotacoes: [],
+      },
+    ]);
+    expect(res.text).not.toContain(investimentosDaAna.acao);
+    expect(res.text).not.toContain(investimentosDaAna.cdb);
+
     expect(res.text).not.toContain(bruno.email);
     expect(res.text).not.toContain('Notebook');
     // nada da organização do Bruno
@@ -1316,12 +1483,18 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
       ['post', '/planos'],
       ['get', '/metas'],
       ['get', '/organizacao'],
+      ['get', '/investimentos'],
     ] as const) {
       const res = await api.chamar('ana', metodo, caminho, { sessao: ana.sessao, status: 401 });
       expect(res.body.error.code).toBe('NAO_AUTENTICADO');
     }
     // nem recriar dados com a sessão antiga
     await api.chamar('ana', 'put', '/perfil/completo', { sessao: ana.sessao, corpo: PERFIL_DA_ANA, status: 401 });
+    await api.chamar('ana', 'post', `/investimentos/${investimentosDaAna.acao}/lancamentos`, {
+      sessao: ana.sessao,
+      corpo: { tipo: 'provento', data: '2026-09-30', valor: 1 },
+      status: 401,
+    });
     // a meta pública saiu do ar junto
     await api.chamar('anonimo', 'get', `/metas/publicas/${metaDaAna.slug}`, { status: 404 });
 
@@ -1343,6 +1516,8 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
     // a exclusão da Ana não levou a árvore de grupos do Bruno junto
     const organizacao = await api.chamar('bruno', 'get', '/organizacao', { sessao: s, status: 200 });
     expect(organizacao.body.grupos.map((g: { nome: string }) => g.nome)).toEqual(['Imposto']);
+    // e ele nunca teve investimento: a lista dele continua vazia
+    expect((await api.chamar('bruno', 'get', '/investimentos', { sessao: s, status: 200 })).body).toEqual({ items: [] });
 
     expect(await retratoDaConta(r, bruno.id)).toEqual({
       conta: true,
@@ -1355,6 +1530,7 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
       categoriasPersonalizadas: 0,
       grupos: 1,
       itensDeGrupo: 1,
+      investimentos: 0,
     });
   });
 

@@ -9,6 +9,7 @@ import { PrismaCheckInsRepository } from '../../check-ins/infra';
 import { PrismaDividasRepository } from '../../dividas/infra';
 import { PrismaGastosFixosRepository } from '../../gastos-fixos/infra';
 import { PrismaSubscribersRepository } from '../../identidade/infra';
+import { PrismaInvestimentosRepository } from '../../investimentos/infra';
 import { PrismaMetasRepository } from '../../metas/infra';
 import { PrismaGruposRepository } from '../../organizacao/infra';
 import { PrismaPerfisRepository } from '../../perfil/infra';
@@ -26,7 +27,7 @@ import {
 } from './privacidade.contract';
 
 /*
-  Exportar e excluir contra Postgres, com os repositórios Prisma dos oito módulos
+  Exportar e excluir contra Postgres, com os repositórios Prisma dos dez módulos
   sobre UM PrismaDatabase e a transação de verdade (PrismaTransactionManager).
 
   Aqui aparece o que a memória não mostra: as FKs reais (o Restrict de
@@ -58,6 +59,7 @@ function montar(criarSubscribers: CriarSubscribers = (database) => new PrismaSub
   const metas = new PrismaMetasRepository(database);
   const checkIns = new PrismaCheckInsRepository(database);
   const grupos = new PrismaGruposRepository(database);
+  const investimentos = new PrismaInvestimentosRepository(database);
   const harness: PrivacidadeHarness = {
     subscribers,
     perfis,
@@ -68,6 +70,7 @@ function montar(criarSubscribers: CriarSubscribers = (database) => new PrismaSub
     metas,
     checkIns,
     grupos,
+    investimentos,
     ids: new UuidGenerator(),
     clock,
     exportar: new ExportarDadosUseCase(
@@ -80,6 +83,7 @@ function montar(criarSubscribers: CriarSubscribers = (database) => new PrismaSub
       metas,
       checkIns,
       grupos,
+      investimentos,
       clock,
     ),
     excluir: new ExcluirContaUseCase(
@@ -92,6 +96,7 @@ function montar(criarSubscribers: CriarSubscribers = (database) => new PrismaSub
       metas,
       checkIns,
       grupos,
+      investimentos,
       new PrismaTransactionManager(database),
     ),
   };
@@ -119,6 +124,9 @@ async function linhasDa(subscriberId: string) {
     // contado à parte do grupo: se alguém trocar a ordem da exclusão e confiar no
     // cascade, é esta linha que fica pendurada sem ninguém ver
     itens_grupo: await p.itemGrupo.count({ where: { subscriberId } }),
+    investimentos: await p.investimento.count({ where: { subscriberId } }),
+    lancamentos_investimento: await p.lancamentoInvestimento.count({ where: { investimento: { subscriberId } } }),
+    cotacoes_investimento: await p.cotacaoInvestimento.count({ where: { investimento: { subscriberId } } }),
   };
 }
 
@@ -136,6 +144,10 @@ async function linhasNoBanco() {
     check_ins: await p.checkIn.count(),
     grupos: await p.grupo.count(),
     itens_grupo: await p.itemGrupo.count(),
+    investimentos: await p.investimento.count(),
+    // de qualquer investimento: uma operação ou cotação órfã apareceria aqui
+    lancamentos_investimento: await p.lancamentoInvestimento.count(),
+    cotacoes_investimento: await p.cotacaoInvestimento.count(),
     catalogo: await p.categoriaGastoFixo.count({ where: { subscriberId: null } }),
   };
 }
@@ -151,6 +163,9 @@ const UMA_CONTA_COMPLETA = {
   check_ins: 2,
   grupos: 1,
   itens_grupo: 2,
+  investimentos: 2,
+  lancamentos_investimento: 3,
+  cotacoes_investimento: 1,
 };
 
 const NENHUMA_LINHA = {
@@ -164,6 +179,9 @@ const NENHUMA_LINHA = {
   check_ins: 0,
   grupos: 0,
   itens_grupo: 0,
+  investimentos: 0,
+  lancamentos_investimento: 0,
+  cotacoes_investimento: 0,
 };
 
 describe('ExcluirContaUseCase — só no Postgres', () => {
@@ -199,7 +217,8 @@ describe('ExcluirContaUseCase — só no Postgres', () => {
       comFalha.excluir.execute({ subscriberId: ana.subscriberId, confirmacao: CONFIRMACAO_EXCLUSAO }),
     ).rejects.toThrow('falha simulada');
 
-    // gastos, dívidas, perfil, categorias, planos, metas e check-ins tinham sido apagados dentro da transação
+    // gastos, dívidas, perfil, categorias, planos, metas, check-ins, grupos e investimentos
+    // tinham sido apagados dentro da transação
     expect(await linhasDa(ana.subscriberId)).toEqual(UMA_CONTA_COMPLETA);
     expect(await retratoDa(comFalha, ana.subscriberId)).toEqual(CONTA_COMPLETA);
 
