@@ -14,7 +14,6 @@ import {
 import { gerarPlano } from "./motor";
 import { projetarMeta, type Grupo } from "./organizacao";
 import type { Meta, Perfil } from "./types";
-import { formatBRL } from "./format";
 
 /*
   "Seu caminho". Os prazos vêm do motor (acumulados, o mês atual é o 1); o que
@@ -44,7 +43,7 @@ const PERFIL_A: Perfil = {
   meta: VIAGEM,
 };
 
-/** o print do dono com nada guardado: degrau 0 */
+/** o print do dono com nada guardado: sem dívida, já no degrau 4 (o fôlego saiu da cascata) */
 const PRINT_ZERADO: Perfil = {
   rendaMensal: 1500,
   tipoRenda: "clt",
@@ -138,10 +137,16 @@ describe("projetarMetaNoCaminho", () => {
 });
 
 describe("aportePrevistoNasMetas", () => {
-  it("antes do degrau 4, é o aporte de um plano já sem as dívidas e com a reserva cheia", () => {
+  it("antes do degrau 4, é o aporte de um plano já sem as dívidas", () => {
     const plano = gerarPlano(PERFIL_A);
-    // sobra 1.200 × 30% (equilibrado, degrau 4)
-    expect(aportePrevistoNasMetas(plano)).toBe(360);
+    expect(plano.degrau).toBe(1);
+    // sobra 1.200 × 20% (equilibrado, degrau 4)
+    expect(aportePrevistoNasMetas(plano)).toBe(240);
+  });
+
+  it("o guardado não muda o aporte previsto: não há reserva pra encher antes", () => {
+    expect(aportePrevistoNasMetas(gerarPlano({ ...PERFIL_A, guardado: 0 }))).toBe(240);
+    expect(aportePrevistoNasMetas(gerarPlano({ ...PERFIL_A, guardado: 10000 }))).toBe(240);
   });
 
   it("no degrau 4, é o aporte do mês", () => {
@@ -158,20 +163,20 @@ describe("aportePrevistoNasMetas", () => {
 
   it("antes do degrau 4, o 'entra na meta' do Guardar não vale: o dinheiro dele ainda paga o cartão", () => {
     const plano = gerarPlano(PERFIL_A);
-    expect(aportePrevistoNasMetas(plano, [guardar(840, true)])).toBe(aportePrevistoNasMetas(plano));
+    expect(aportePrevistoNasMetas(plano, [guardar(480, true)])).toBe(aportePrevistoNasMetas(plano));
   });
 });
 
 describe("marcosDoPlano", () => {
-  it("perfil A no equilibrado: cartão em 3 meses, reserva em 10, viagem em 27", () => {
+  it("perfil A no equilibrado: cartão em 5 meses, viagem em 30", () => {
     const plano = gerarPlano(PERFIL_A);
-    const marcos = marcosDoPlano(plano, { grupos: [guardar(840)], hoje: HOJE });
+    const marcos = marcosDoPlano(plano, { grupos: [guardar(480)], hoje: HOJE });
+    // R$ 480 por mês no cartão; depois R$ 240 por mês na viagem: 6.000 / 240 = 25 meses
     expect(marcos.map((m) => [m.id, m.rotulo, m.meses, m.mes, m.estado])).toEqual([
-      ["caras", "Cartão quitado", 3, "dez 2026", "atual"],
-      ["reserva", `Reserva de ${formatBRL(4800)}`, 10, "jul 2027", "depois"],
-      ["meta", "Viagem", 27, "dez 2028", "depois"],
+      ["caras", "Cartão quitado", 5, "fev 2027", "atual"],
+      ["meta", "Viagem", 30, "mar 2029", "depois"],
     ]);
-    expect(marcos[0].mesExtenso).toBe("dezembro de 2026");
+    expect(marcos[0].mesExtenso).toBe("fevereiro de 2027");
     expect(marcos.every((m) => !m.semPrazo)).toBe(true);
   });
 
@@ -179,30 +184,26 @@ describe("marcosDoPlano", () => {
     const plano = gerarPlano({ ...PERFIL_A, ritmo: "acelerado" });
     const marcos = marcosDoPlano(plano, { hoje: HOJE });
     expect(marcos[0].meses).toBe(plano.dividas.mesesParaQuitarCaras);
-    expect(marcos[1].meses).toBe(plano.reserva.mesesParaCompletar);
+    expect(marcos[0].meses).toBe(3);
+    // depois do cartão, 30% de 1.200 = 360 por mês: 6.000 / 360 → 17 meses
+    expect(marcos[1].meses).toBe(3 + Math.ceil(6000 / aportePrevistoNasMetas(plano)));
+    expect(marcos[1].meses).toBe(20);
   });
 
-  it("degrau 0: fôlego e reserva no mesmo mês se fundem", () => {
+  it("nada guardado e sem dívida: o caminho não tem fôlego nem reserva", () => {
     const plano = gerarPlano(PRINT_ZERADO);
-    expect(plano.degrau).toBe(0);
-    const marcos = marcosDoPlano(plano, { hoje: HOJE });
-    expect(marcos).toHaveLength(1);
-    expect(marcos[0]).toMatchObject({
-      id: "folego+reserva",
-      rotulo: "Fôlego e reserva prontos",
-      meses: 1,
-      mes: "out 2026",
-      estado: "atual",
-    });
+    expect(plano.degrau).toBe(4);
+    // sem meta não há marco nenhum (nem o 'Fôlego pronto' de enfeite)
+    expect(marcosDoPlano(plano, { hoje: HOJE })).toEqual([]);
   });
 
-  it("degrau 0 com meta: a meta começa a receber depois da reserva", () => {
+  it("nada guardado com meta: a meta recebe desde o primeiro mês", () => {
     const plano = gerarPlano({ ...PRINT_ZERADO, meta: VIAGEM });
     const marcos = marcosDoPlano(plano, { hoje: HOJE });
-    expect(marcos.map((m) => m.id)).toEqual(["folego+reserva", "meta"]);
     const noMes = aportePrevistoNasMetas(plano);
-    expect(noMes).toBeGreaterThan(0);
-    expect(marcos[1].meses).toBe(1 + Math.ceil(6000 / noMes));
+    expect(noMes).toBe(plano.aporte);
+    expect(marcos.map((m) => [m.id, m.meses, m.estado])).toEqual([["meta", Math.ceil(6000 / noMes), "atual"]]);
+    expect(marcos[0].meses).toBe(23);
   });
 
   it("dívida cara sem prazo: 'sem prazo' nela, e os seguintes ficam 'depois'", () => {
@@ -222,41 +223,36 @@ describe("marcosDoPlano", () => {
     const marcos = marcosDoPlano(plano, { hoje: HOJE });
     expect(marcos.map((m) => [m.id, m.meses, m.mes, m.semPrazo, m.estado])).toEqual([
       ["caras", null, null, true, "atual"],
-      ["reserva", null, null, false, "depois"],
       ["meta", null, null, false, "depois"],
     ]);
   });
 
-  it("reserva já ok: não vira marco, e a meta começa quando o cartão zera", () => {
-    const plano = gerarPlano({ ...PERFIL_A, guardado: 10000 });
-    expect(plano.reserva.ok).toBe(true);
-    const marcos = marcosDoPlano(plano, { hoje: HOJE });
-    expect(marcos.map((m) => m.id)).toEqual(["caras", "meta"]);
-    const caras = plano.dividas.mesesParaQuitarCaras ?? 0;
-    expect(marcos[1].meses).toBe(caras + Math.ceil(6000 / aportePrevistoNasMetas(plano)));
+  it("com dívida cara, a meta começa quando o cartão zera, tenha ela reserva ou não", () => {
+    for (const guardado of [0, 10000]) {
+      const plano = gerarPlano({ ...PERFIL_A, guardado });
+      const marcos = marcosDoPlano(plano, { hoje: HOJE });
+      expect(marcos.map((m) => m.id)).toEqual(["caras", "meta"]);
+      const caras = plano.dividas.mesesParaQuitarCaras ?? 0;
+      expect(marcos[1].meses).toBe(caras + Math.ceil(6000 / aportePrevistoNasMetas(plano)));
+      expect(marcos[1].meses).toBe(30);
+    }
   });
 
-  it("sem dívidas: reserva em 7 meses (abril de 2027), viagem 17 meses depois", () => {
+  it("sem dívidas: só a meta, recebendo desde já — viagem em 25 meses (outubro de 2028)", () => {
     const plano = gerarPlano({ ...PERFIL_A, dividas: [] });
-    expect(plano.degrau).toBe(2);
+    expect(plano.degrau).toBe(4);
     const marcos = marcosDoPlano(plano, { hoje: HOJE });
-    expect(marcos.map((m) => [m.id, m.meses, m.mesExtenso])).toEqual([
-      ["reserva", 7, "abril de 2027"],
-      ["meta", 24, "setembro de 2028"],
-    ]);
+    expect(marcos.map((m) => [m.id, m.meses, m.mesExtenso])).toEqual([["meta", 25, "outubro de 2028"]]);
   });
 
-  it("meta sem pote no degrau 4: o prazo é o de projetarMeta com o aporte, e o passo resolvido aparece como feito", () => {
+  it("meta sem pote no degrau 4: o prazo é o de projetarMeta com o aporte, sem passo 'feito' de enfeite na frente", () => {
     const plano = gerarPlano({ ...PERFIL_A, dividas: [], guardado: 10000 });
     const marcos = marcosDoPlano(plano, { grupos: [], hoje: HOJE });
     const esperado = projetarMeta(VIAGEM, [], plano.aporte, HOJE).meses;
-    expect(marcos.map((m) => [m.id, m.estado])).toEqual([
-      ["reserva", "feito"],
-      ["meta", "atual"],
-    ]);
-    expect(marcos[0].rotulo).toBe("Reserva completa");
-    expect(marcos[1].meses).toBe(esperado);
-    expect(esperado).toBe(17);
+    expect(marcos.map((m) => [m.id, m.estado])).toEqual([["meta", "atual"]]);
+    expect(marcos.some((m) => m.rotulo === "Reserva completa" || m.rotulo === "Fôlego pronto")).toBe(false);
+    expect(marcos[0].meses).toBe(esperado);
+    expect(esperado).toBe(25);
   });
 
   it("no degrau 4 com o Guardar contando na meta, o aporte não conta duas vezes", () => {

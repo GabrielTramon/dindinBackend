@@ -110,15 +110,15 @@ export function saldosIniciaisDaMeta(meta: Meta): { valor: number; taxa: number 
 export interface OpcoesGuardadoNaMeta {
   /** tudo o que a pessoa tem guardado */
   guardado: number;
-  /** o alvo da reserva de emergência (o fôlego está dentro dele) */
+  /** a reserva de emergência sugerida (fora da cascata: é só a sugestão do quanto deixar de fora) */
   reserva: number;
   /** o que passa da reserva: dá pra usar na meta sem mexer nela */
   excedente: number;
 }
 
-/** O alvo da reserva não depende do guardado: qualquer plano do mesmo perfil serve. */
+/** O alvo da reserva sugerida não depende do guardado: qualquer plano do mesmo perfil serve. */
 export function opcoesGuardadoNaMeta(plano: Plano): OpcoesGuardadoNaMeta {
   const guardado = reais(centavos(plano.perfil.guardado));
-  const reserva = reais(centavos(plano.reserva.alvo));
+  const reserva = reais(centavos(plano.reservaSugerida.alvo));
   return { guardado, reserva, excedente: reais(Math.max(0, centavos(guardado) - centavos(reserva))) };
 }

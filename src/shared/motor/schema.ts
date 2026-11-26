@@ -27,6 +27,8 @@ export const MORADIAS_SEM_CUSTO = ["pais", "propria"] as const;
 
 export const RITMOS = ["leve", "equilibrado", "acelerado"] as const;
 export const TIPOS_BENEFICIO = ["refeicao", "alimentacao", "transporte", "outro"] as const;
+/** quem paga um gasto fixo (GastoFixo.pagoCom): o salário ou um dos vales */
+export const PAGOS_COM = ["salario", ...TIPOS_BENEFICIO] as const;
 export const RENDAS_INFORMADAS = ["bruta", "liquida"] as const;
 export const METAS_TIPO = [
   "carro",
@@ -143,6 +145,8 @@ export const gastoFixoSchema = z
       .number({ error: "Informe quanto sai por mês" })
       .positive({ error: "O valor precisa ser maior que zero" })
       .max(1_000_000, { error: "Confere esse valor? Está muito alto" }),
+    // quem paga: o salário ou um vale (pelo tipo); ausente = automático. Sem .default(): perfil antigo fica igual
+    pagoCom: z.enum(PAGOS_COM).optional(),
   })
   // categoria livre precisa de nome: sem ele a linha aparece como "Outro" e não diz nada
   .refine((g) => g.categoria !== SLUG_OUTRO || (g.nome !== undefined && g.nome.length > 0), {

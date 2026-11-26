@@ -113,7 +113,7 @@ export interface SegmentoRitmo {
  * da meta na cabeça de quem lê.
  */
 export interface EtapasResposta {
-  /** o fim do passo de agora: "Fôlego pronto", "Cartão quitado", "Reserva completa" */
+  /** o fim do passo de agora: "Cartão quitado", "Dívidas quitadas" */
   passo: string;
   meta: {
     /** "Liberdade financeira" */
@@ -130,7 +130,7 @@ export interface EtapasResposta {
 
 /** O valor que o passo de agora quer alcançar: "Meta: R$ 40.000", "Total: R$ 3.000". */
 export interface AlvoResposta {
-  /** "Meta", "Total", "Reserva", "Fôlego" */
+  /** "Meta", "Total" */
   rotulo: string;
   valor: number;
   /** "faltam R$ 5.400" — só quando parte já está guardada */
@@ -175,7 +175,9 @@ export interface RespostaPlano {
   livre: number;
   /** "Os outros R$ 360 são seus, sem culpa." — já descontados TODOS os potes; "Tudo o que sobra vai pros seus potes…" quando nada fica fora */
   fecho: string;
-  /** pra onde vai o "Guardar" este mês, curto: "cartão", "fôlego, reserva e metas" */
+  /** a parte do vale que paga contas, à vista no topo: "+ R$ 600 de vale pagando contas"; ausente sem vale pagando */
+  vale?: string;
+  /** pra onde vai o "Guardar" este mês, curto: "cartão", "Viagem" */
   esteMes: string;
   /** o botão "Usar o Acelerado", quando outro ritmo tira a dívida do "sem prazo" */
   acaoSugerida?: { ritmo: Ritmo; rotulo: string };
@@ -245,19 +247,15 @@ function sujeitoDividas(lista: DividaAvaliada[], plural: string) {
 
 function objetivoDoPlano(plano: Plano, meta: Meta | undefined): string {
   switch (plano.degrau) {
-    case 0:
-      return "Montar seu fôlego";
     case 1: {
       const caras = plano.dividas.caras;
       return caras.length === 1 ? `Quitar ${NOME_CURTO_DIVIDA[caras[0].tipo]}` : "Quitar as dívidas caras";
     }
-    case 2:
-      return "Completar sua reserva";
     case 3: {
       const medias = plano.dividas.medias;
       return medias.length === 1 ? `Antecipar ${NOME_CURTO_DIVIDA[medias[0].tipo]}` : "Antecipar as dívidas";
     }
-    case 4:
+    default:
       return meta ? `Juntar pra ${rotuloMeta(meta)}` : "Guardar pro que você quiser";
   }
 }
@@ -282,16 +280,13 @@ function alvoDoPlano(plano: Plano, meta: Meta | undefined): AlvoResposta | undef
       rotuloSr: `${rotulo}: ${formatBRL(valor)}${detalhe ? `, ${detalhe}` : ""}`,
     };
   };
+  // os degraus 0 (fôlego) e 2 (reserva) saíram da cascata em 26/11/2026: caem no da meta
   switch (plano.degrau) {
-    case 0:
-      return com("Fôlego", plano.folego.alvo, plano.folego.falta);
     case 1:
       return com("Total", plano.dividas.totalCaras);
-    case 2:
-      return com("Reserva", plano.reserva.alvo, plano.reserva.falta);
     case 3:
       return com("Total", plano.dividas.totalMedias);
-    case 4:
+    default:
       // o que já estava guardado pra meta: a pessoa vê que não parte do zero
       return meta ? com("Meta", meta.valorAlvo, undefined, plano.guardadoNaMeta) : undefined;
   }
@@ -304,23 +299,15 @@ const verboDoMes = (plano: Plano) => (plano.degrau === 1 || plano.degrau === 3 ?
 function rotuloAte(plano: Plano, meta: Meta | undefined): string {
   const { caras, medias } = plano.dividas;
   switch (plano.degrau) {
-    case 0:
-      return !plano.reserva.ok && plano.reserva.mesesParaCompletar !== null &&
-        plano.reserva.mesesParaCompletar === mesesDoFolego(plano)
-        ? "Até o fôlego e a reserva ficarem prontos"
-        : "Até o fôlego ficar pronto";
     case 1:
       return caras.length === 1 ? `Até ${NOME_CURTO_DIVIDA[caras[0].tipo]} zerar` : "Até as dívidas caras zerarem";
-    case 2:
-      return "Até a reserva completar";
     case 3:
       return medias.length === 1 ? `Até ${NOME_CURTO_DIVIDA[medias[0].tipo]} acabar` : "Até as dívidas acabarem";
-    case 4:
+    default:
       return meta ? `Até a meta ${rotuloMeta(meta)}` : "Em 1 ano";
   }
 }
 
-/** O prazo do fôlego é o do motor (com o 13º, quando entra) — o mesmo do caminho. */
 /** "Cartão quitado", "Dívida quitada" — o fim de uma dívida só, com o gênero do nome. */
 function quitado(nome: string): string {
   return `${maiuscula(semArtigo(nome))} ${nome.startsWith("a ") ? "quitada" : "quitado"}`;
@@ -328,25 +315,16 @@ function quitado(nome: string): string {
 
 /**
  * O fim do passo de agora, com nome: é o que vai do lado do prazo quando a
- * meta aparece embaixo. Mesma regra do rótulo do leitor de tela (`rotuloAte`):
- * fôlego e reserva no mesmo mês viram um passo só.
+ * meta aparece embaixo. Mesma regra do rótulo do leitor de tela (`rotuloAte`).
  */
 function nomeDoPasso(plano: Plano): string {
   const { caras, medias } = plano.dividas;
   switch (plano.degrau) {
-    case 0:
-      return !plano.reserva.ok &&
-        plano.reserva.mesesParaCompletar !== null &&
-        plano.reserva.mesesParaCompletar === mesesDoFolego(plano)
-        ? "Fôlego e reserva prontos"
-        : "Fôlego pronto";
     case 1:
       return caras.length === 1 ? quitado(NOME_CURTO_DIVIDA[caras[0].tipo]) : "Dívidas caras quitadas";
-    case 2:
-      return "Reserva completa";
     case 3:
       return medias.length === 1 ? quitado(NOME_CURTO_DIVIDA[medias[0].tipo]) : "Dívidas quitadas";
-    case 4:
+    default:
       return "Meta";
   }
 }
@@ -380,11 +358,6 @@ function etapasDoPlano(plano: Plano, meta: Meta, projecao: ProjecaoMeta): Etapas
   };
 }
 
-function mesesDoFolego(plano: Plano): number | null {
-  if (plano.folego.ok) return 0;
-  return plano.folego.mesesParaCompletar;
-}
-
 /** A frase curta do prazo pro aria-live e pros segmentos: "o cartão zera em 3 meses". */
 function prazoCurto(plano: Plano, meta: Meta | undefined, tempo: TempoResposta): string {
   if (tempo.tipo === "parado") return "o plano não anda";
@@ -393,19 +366,15 @@ function prazoCurto(plano: Plano, meta: Meta | undefined, tempo: TempoResposta):
   const { caras, medias } = plano.dividas;
   const prazo = tempo.tipo === "prazo" ? `em ${formatMeses(tempo.meses)}` : null;
   switch (plano.degrau) {
-    case 0:
-      return prazo ? `o fôlego fica pronto ${prazo}` : "o fôlego não fica pronto nesse ritmo";
     case 1: {
       const { sujeito, verbo } = sujeitoDividas(caras, "as dívidas caras");
       return prazo ? `${sujeito} ${verbo("zera", "zeram")} ${prazo}` : `${sujeito} não ${verbo("zera", "zeram")} nesse ritmo`;
     }
-    case 2:
-      return prazo ? `a reserva completa ${prazo}` : "a reserva não completa nesse ritmo";
     case 3: {
       const { sujeito, verbo } = sujeitoDividas(medias, "as dívidas");
       return prazo ? `${sujeito} ${verbo("acaba", "acabam")} ${prazo}` : `${sujeito} não ${verbo("acaba", "acabam")} nesse ritmo`;
     }
-    case 4:
+    default:
       return prazo
         ? meta ? `você chega na meta ${rotuloMeta(meta)} ${prazo}` : `você chega lá ${prazo}`
         : "a meta não fecha nesse ritmo";
@@ -493,19 +462,13 @@ function tempoDoPlano(
 
   let meses: number | null;
   switch (plano.degrau) {
-    case 0:
-      meses = mesesDoFolego(plano);
-      break;
     case 1:
       meses = plano.dividas.mesesParaQuitarCaras;
-      break;
-    case 2:
-      meses = plano.reserva.mesesParaCompletar;
       break;
     case 3:
       meses = plano.dividas.mesesParaQuitarMedias;
       break;
-    case 4:
+    default:
       meses =
         projecaoMeta !== undefined && projecaoMeta !== null
           ? projecaoMeta.meses
@@ -768,6 +731,7 @@ export function respostaDoPlano(plano: Plano, opcoes: OpcoesResposta): Resposta 
         : {}),
     livre,
     fecho,
+    ...(plano.beneficios.pagaGastos >= 1 ? { vale: textosVale.noTopo(plano.beneficios.pagaGastos) } : {}),
     esteMes: esteMesDoPlano(plano, meta),
     ...(acao ? { acaoSugerida: acao } : {}),
     ritmoMarcado: personalizado ? null : plano.ritmo,
@@ -834,7 +798,7 @@ export const textosPote = {
     `Pra esse rendimento encurtar o prazo, ligue “Entra na meta ${nomeMeta}” nas opções do pote (⋯).`,
   /** o rendimento do "Guardar" antes do degrau de metas */
   guardarAntesDaMeta: (nomeMeta: string) =>
-    `Por enquanto o Guardar paga o que vem antes da meta (fôlego, dívidas, reserva). Esse rendimento entra no prazo da meta ${nomeMeta} quando o plano chegar nela.`,
+    `Por enquanto o Guardar paga o que vem antes da meta (as dívidas). Esse rendimento entra no prazo da meta ${nomeMeta} quando o plano chegar nela.`,
   /** a ajuda do "Entra na meta" do "Guardar" antes do degrau de metas */
   guardarAindaNaoEntra: (nomeMeta: string) =>
     `Por enquanto o Guardar paga o que vem antes da meta. Ele passa a somar no tempo até a ${nomeMeta} quando o plano chegar nela.`,
@@ -844,6 +808,60 @@ export const textosPote = {
       ? `Escolha um nome. Ele começa com ${pct}% e você ajusta depois.`
       : `Escolha um nome. Ele começa com ${formatBRL(valor)} e você ajusta depois.`,
 } as const;
+
+/*
+  A reserva de emergência como SUGESTÃO (Plano.reservaSugerida). Desde
+  26/11/2026 ela não é passo do plano (decisão do dono: o fôlego e a reserva
+  "só complicam o entendimento"): é um pote que a pessoa monta se quiser, e
+  nunca atrasa a meta nem a dívida.
+*/
+export const textosReserva = {
+  titulo: "Reserva de emergência",
+  /** o selo do lado do título */
+  opcional: "opcional",
+  /** "Bom ter R$ 4.800 guardados pra um imprevisto: 3 meses dos seus custos." */
+  quanto: (alvo: number, multiplicador: number) =>
+    `Bom ter ${formatBRL(alvo)} guardados pra um imprevisto: ${multiplicador} meses dos seus custos.`,
+  naoAtrasa: "Não atrasa a meta nem a dívida: é um pote seu, que você monta se quiser.",
+  /** o que já está guardado fora da meta, quando há */
+  foraDaMeta: (valor: number, coberta: boolean) =>
+    coberta
+      ? `O que você tem guardado fora da meta (${formatBRL(valor)}) já cobre isso.`
+      : valor >= 1
+        ? `Você já tem ${formatBRL(valor)} guardados fora da meta.`
+        : null,
+  criar: "Criar o pote Reserva",
+  /** a situação na barra dos detalhes */
+  situacao: (alvo: number, foraDaMeta: number, coberta: boolean) =>
+    coberta ? "Coberta pelo que está fora da meta" : `Faltam ${formatBRL(alvo - foraDaMeta)}, se quiser montar`,
+  /** o nome da barra dos detalhes */
+  barra: (multiplicador: number) => `Reserva sugerida · ${multiplicador} meses dos seus custos`,
+};
+
+/*
+  O vale à vista (pedido do dono, 26/11/2026: "não tem nenhum lugar onde eu
+  consiga ver o meu vale, parecendo que meu salário é só esse"). O bloco "Seu
+  vale" da aba Dividir mostra quanto é, quanto paga das contas e, em cada
+  conta, quem paga: o salário ou o vale (`GastoFixo.pagoCom`).
+*/
+export const textosVale = {
+  titulo: "Seu vale",
+  pergunta: "Quem paga cada conta?",
+  ajuda: "Marque o que o vale paga. O resto sai do salário.",
+  /** "O vale paga R$ 600 das suas contas: esse tanto do salário fica livre." */
+  paga: (valor: number) =>
+    valor >= 1
+      ? `O vale paga ${formatBRL(valor)} das suas contas: esse tanto do salário fica livre.`
+      : "Hoje o vale não paga nenhuma conta da lista: escolha embaixo quais ele paga.",
+  pagoCom: "Pago com",
+  salario: "Salário",
+  /** quando o vale não cobre a conta inteira: "o VR cobre R$ 300 de R$ 450" */
+  parcial: (sigla: string, pago: number, total: number) => `o ${sigla} cobre ${formatBRL(pago)} de ${formatBRL(total)}`,
+  /** a linha do cartão do topo: "+ R$ 600 de vale pagando contas" */
+  noTopo: (valor: number) => `+ ${formatBRL(valor)} de vale pagando contas`,
+  /** o grupo de cada conta, pro leitor de tela */
+  grupo: (nome: string) => `Quem paga ${nome}`,
+};
 
 /*
   As frases do simulador "E se você mantiver?" (simulador.ts). É um simulador,

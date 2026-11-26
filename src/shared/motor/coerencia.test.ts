@@ -26,7 +26,7 @@ const HOJE = new Date(2026, 8, 24); // setembro de 2026
 
 const VIAGEM: Meta = { tipo: "viagem", valorAlvo: 6000 };
 
-/** sobra 1.200; rotativo de 1.500; reserva faltando */
+/** sobra 1.200; rotativo de 1.500: o equilibrado guarda 480 (40%) e o cartão zera em 5 meses */
 const PERFIL_A: Perfil = {
   rendaMensal: 2800,
   tipoRenda: "clt",
@@ -45,7 +45,7 @@ const PERFIL_A: Perfil = {
   meta: VIAGEM,
 };
 
-/** o mesmo perfil já no degrau 4: sobra 1.200, equilibrado guarda 360 */
+/** o mesmo perfil já no degrau 4: sobra 1.200, equilibrado guarda 240 (20%) */
 const RESOLVIDO: Perfil = { ...PERFIL_A, dividas: [], guardado: 10000 };
 
 const guardar = (valor: number, contaParaMeta = false, rendimentoMensal?: number): Grupo => ({
@@ -149,16 +149,16 @@ describe("dívida cara que só o 100% à mão quita (nenhum ritmo resolve)", () 
 });
 
 describe("o fecho do cartão conta os potes", () => {
-  it("potes ocupando o que o Guardar deixa: 'tudo vai pros potes', nunca 'os outros R$ 360 são seus'", () => {
+  it("potes ocupando o que o Guardar deixa: 'tudo vai pros potes', nunca 'os outros R$ 720 são seus'", () => {
     const plano = gerarPlano(PERFIL_A);
-    const r = cartao(PERFIL_A, [guardar(plano.aporte), pote("Lazer", 360, false)]);
+    const r = cartao(PERFIL_A, [guardar(plano.aporte), pote("Lazer", 720, false)]);
     expect(r.fecho).toBe("Tudo o que sobra vai pros seus potes este mês.");
   });
 
   it("com parte fora dos potes, o valor é o que sobra depois de TODOS eles", () => {
     const plano = gerarPlano(PERFIL_A);
     const r = cartao(PERFIL_A, [guardar(plano.aporte), pote("Lazer", 200, false)]);
-    expect(r.fecho).toBe(`Os ${formatBRL(160)} que ficam fora dos potes são seus, sem culpa.`);
+    expect(r.fecho).toBe(`Os ${formatBRL(520)} que ficam fora dos potes são seus, sem culpa.`);
   });
 
   it("potes que passam da sobra (dado antigo) também não deixam nada livre", () => {
@@ -169,13 +169,13 @@ describe("o fecho do cartão conta os potes", () => {
   });
 
   it("sem potes, o fecho de sempre", () => {
-    expect(cartao(PERFIL_A).fecho).toBe(`Os outros ${formatBRL(360)} são seus, sem culpa.`);
+    expect(cartao(PERFIL_A).fecho).toBe(`Os outros ${formatBRL(720)} são seus, sem culpa.`);
   });
 
   it("os próximos passos não afirmam um 'livre' que os potes mudam", () => {
     const plano = gerarPlano(PERFIL_A);
     expect(plano.proximosPassos[0]).toBe(
-      `Separe ${formatBRL(840)} no dia que a renda cair, antes de gastar. O que fica é seu pra usar sem culpa.`,
+      `Separe ${formatBRL(480)} no dia que a renda cair, antes de gastar. O que fica é seu pra usar sem culpa.`,
     );
   });
 
@@ -215,23 +215,25 @@ describe("antes do degrau 4, o Guardar marcado na meta não conta duas vezes", (
   it("aportePrevistoNasMetas ignora o 'entra na meta' do Guardar antes do degrau 4", () => {
     const plano = gerarPlano(PERFIL_A);
     expect(plano.degrau).toBe(1);
-    expect(aportePrevistoNasMetas(plano, [guardar(840, true)])).toBe(360);
+    // o aporte de quando o cartão zerar: 20% de 1.200
+    expect(aportePrevistoNasMetas(plano, [guardar(480, true)])).toBe(240);
   });
 
   it("o caminho dá o mesmo prazo pra meta com a caixinha do Guardar ligada ou desligada", () => {
     const plano = gerarPlano(PERFIL_A);
-    const desligada = marcosDoPlano(plano, { grupos: [guardar(840, false)], hoje: HOJE }).at(-1);
-    const ligada = marcosDoPlano(plano, { grupos: [guardar(840, true)], hoje: HOJE }).at(-1);
-    expect(desligada).toMatchObject({ id: "meta", meses: 27 });
-    // antes: os 840 que pagam o cartão e enchem a reserva também "iam pra viagem" desde o mês 1
-    expect(ligada).toMatchObject({ id: "meta", meses: 27 });
+    const desligada = marcosDoPlano(plano, { grupos: [guardar(480, false)], hoje: HOJE }).at(-1);
+    const ligada = marcosDoPlano(plano, { grupos: [guardar(480, true)], hoje: HOJE }).at(-1);
+    // cartão em 5 meses, depois R$ 240 por mês: 6.000 / 240 = 25 meses depois
+    expect(desligada).toMatchObject({ id: "meta", meses: 30 });
+    // antes: os 480 que pagam o cartão também "iam pra viagem" desde o mês 1
+    expect(ligada).toMatchObject({ id: "meta", meses: 30 });
   });
 
   it("o rendimento do Guardar marcado só rende depois que o plano chega na meta", () => {
     const plano = gerarPlano(PERFIL_A);
-    const inicio = plano.reserva.mesesParaCompletar!;
-    const comRendimento = marcosDoPlano(plano, { grupos: [guardar(840, true, 0.01)], hoje: HOJE }).at(-1)!;
-    expect(comRendimento.meses).toBeLessThan(27);
+    const inicio = plano.dividas.mesesParaQuitarCaras!;
+    const comRendimento = marcosDoPlano(plano, { grupos: [guardar(480, true, 0.01)], hoje: HOJE }).at(-1)!;
+    expect(comRendimento.meses).toBeLessThan(30);
     expect(comRendimento.meses!).toBeGreaterThan(inicio);
   });
 
@@ -243,17 +245,17 @@ describe("antes do degrau 4, o Guardar marcado na meta não conta duas vezes", (
 });
 
 describe("'Sua meta' e 'Seu caminho' usam a mesma projeção", () => {
-  it("meta que se funde com a reserva: o caminho expõe a projeção e o início que o marco usou", () => {
-    // sem dívida: reserva em 7 meses; um pote de 100 marcado chega nos 700 no mesmo mês 7
-    const perfil: Perfil = { ...PERFIL_A, dividas: [], meta: { tipo: "outro", nome: "Bike", valorAlvo: 700 } };
+  it("meta que se funde com a dívida cara: o caminho expõe a projeção e o início que o marco usou", () => {
+    // o cartão zera em 5 meses; um pote de 100 marcado chega nos 500 no mesmo mês 5
+    const perfil: Perfil = { ...PERFIL_A, meta: { tipo: "outro", nome: "Bike", valorAlvo: 500 } };
     const plano = gerarPlano(perfil);
     const caminho = caminhoDoPlano(plano, { grupos: [guardar(plano.aporte), pote("Bike", 100, true)], hoje: HOJE });
     const marco = caminho.marcos.find((m) => m.id.split("+").includes("meta"))!;
-    expect(marco.id).toBe("reserva+meta");
-    expect(marco.meses).toBe(7);
-    expect(caminho.meta?.inicio).toBe(7);
-    // antes os detalhes paravam no marco fundido, começavam o plano no mês 1 e diziam 2 meses
-    expect(caminho.meta?.projecao.meses).toBe(7);
+    expect(marco.id).toBe("caras+meta");
+    expect(marco.meses).toBe(5);
+    expect(caminho.meta?.inicio).toBe(5);
+    // os detalhes não param no marco fundido nem começam o plano no mês 1
+    expect(caminho.meta?.projecao.meses).toBe(5);
   });
 
   it("no degrau 4 é exatamente a projeção do cartão", () => {
@@ -287,7 +289,6 @@ describe("meta que só os potes alcançam, com um passo de antes sem prazo", () 
     const caminho = caminhoDoPlano(plano, { grupos: [guardar(plano.aporte), pote("Viagem", 100, true)], hoje: HOJE });
     expect(caminho.marcos.map((m) => [m.id, m.meses, m.semPrazo])).toEqual([
       ["caras", null, true],
-      ["reserva", null, false],
       ["meta", 60, false],
     ]);
     expect(caminho.marcos.at(-1)?.mes).toBe("set 2031");
@@ -307,7 +308,7 @@ describe("próximos passos com o Guardar em 100%", () => {
 });
 
 describe("próximos passos com o Guardar em 0%", () => {
-  /** degrau 3: financiamento com parcela, reserva cheia */
+  /** degrau 3: financiamento com parcela */
   const MEDIA: Perfil = {
     ...PERFIL_A,
     guardado: 10000,
@@ -376,15 +377,15 @@ describe("'Guarde uma fatia maior' só quando dá pra guardar mais", () => {
 
 describe("a projeção de cada ritmo encolhe os outros potes como a troca de ritmo encolhe", () => {
   it("acelerado: os potes que não cabem encolhem antes de projetar a meta", () => {
-    const meta: Meta = { tipo: "viagem", valorAlvo: 7200 };
+    const meta: Meta = { tipo: "viagem", valorAlvo: 6600 };
     const perfil: Perfil = { ...RESOLVIDO, meta };
     const plano = gerarPlano(perfil);
-    // Guardar 360 + Investimento 840 = a sobra inteira
-    const r = cartao(perfil, [guardar(plano.aporte, false), pote("Investimento", 840, true)]);
+    // Guardar 240 + Investimento 960 = a sobra inteira
+    const r = cartao(perfil, [guardar(plano.aporte, false), pote("Investimento", 960, true)]);
     const acelerado = r.segmentos.find((s) => s.ritmo === "acelerado")!;
-    expect(acelerado.valor).toBe(600);
-    // trocar pro acelerado encolhe o Investimento pra 600: 600 + 600 = 1.200 por mês → 6 meses (não 5)
-    expect(acelerado.descricaoSr).toBe(`${formatBRL(600)} por mês; você chega na meta Viagem em ${formatMeses(6)}`);
+    expect(acelerado.valor).toBe(360);
+    // trocar pro acelerado encolhe o Investimento pra 840: 360 + 840 = 1.200 por mês → 6 meses (não 5, que seria com 1.320)
+    expect(acelerado.descricaoSr).toBe(`${formatBRL(360)} por mês; você chega na meta Viagem em ${formatMeses(6)}`);
   });
 });
 

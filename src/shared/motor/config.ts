@@ -37,11 +37,11 @@ export const TAXAS_PADRAO: Record<TipoDivida, number> = {
   outra: 0.4,
 };
 
-/** Fôlego mínimo: entre R$ 300 e R$ 1.000, limitado por um mês de custo total. */
-export const FOLEGO_PISO = 300;
-export const FOLEGO_TETO = 1000;
-
-/** Reserva de emergência em meses de custo total, por tipo de vínculo. */
+/**
+ * Reserva de emergência em meses de custo total, por tipo de vínculo. É só a
+ * SUGESTÃO do pote "Reserva" (Plano.reservaSugerida): desde 26/11/2026 a
+ * reserva (e o fôlego, que era o começo dela) não é passo da cascata.
+ */
 export const MULTIPLICADOR_RESERVA: Record<TipoRenda, 3 | 6> = {
   clt: 3,
   pj: 6,
@@ -51,20 +51,23 @@ export const MULTIPLICADOR_RESERVA: Record<TipoRenda, 3 | 6> = {
 /**
  * Fração do excedente que vai pra cascata, por degrau e por ritmo. O resto fica
  * livre pra gastos variáveis — um plano que zera o lazer é abandonado em 2 semanas.
- * Quanto mais urgente o degrau, mais agressivo o aporte.
  *
- * "equilibrado" é a tabela original, palavra por palavra: quem não escolhe ritmo
- * recebe exatamente o plano de sempre.
+ * Pé no chão (decisão do dono, 26/11/2026: "Leve 45%" era irreal): Leve 10%,
+ * Equilibrado 20%, Acelerado 30% do que sobra — perto da regra clássica de
+ * guardar 10–20%. Com dívida cara (degrau 1), o dobro: o juro do cartão come
+ * mais do que qualquer rendimento, então ali cada real a mais vale mais.
+ *
+ * Os degraus 0 (fôlego) e 2 (reserva) saíram da cascata no mesmo dia (a
+ * reserva virou um pote opcional): ficam aqui só porque o tipo Degrau ainda
+ * os tem, com os números da meta.
  *
  * Quem protege a sobra é o piso em motor.ts (nunca menos de 10% da renda livre,
- * e nunca menos do que o equilibrado guardaria), não um teto baixo aqui. Foi o
- * que a tela provou: com 0,70 no degrau 1 o acelerado mostrava exatamente o
- * mesmo número do equilibrado — um cartão que não muda nada não é escolha.
+ * e nunca menos do que o equilibrado guardaria), não um teto baixo aqui.
  */
 export const PROPORCAO_APORTE: Record<Ritmo, Record<Degrau, number>> = {
-  leve: { 0: 0.45, 1: 0.5, 2: 0.35, 3: 0.25, 4: 0.15 },
-  equilibrado: { 0: 0.6, 1: 0.7, 2: 0.5, 3: 0.4, 4: 0.3 },
-  acelerado: { 0: 0.8, 1: 0.85, 2: 0.7, 3: 0.6, 4: 0.5 },
+  leve: { 0: 0.1, 1: 0.2, 2: 0.1, 3: 0.1, 4: 0.1 },
+  equilibrado: { 0: 0.2, 1: 0.4, 2: 0.2, 3: 0.2, 4: 0.2 },
+  acelerado: { 0: 0.3, 1: 0.6, 2: 0.3, 3: 0.3, 4: 0.3 },
 };
 
 export const RITMO_PADRAO: Ritmo = "equilibrado";

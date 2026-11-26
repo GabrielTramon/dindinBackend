@@ -322,10 +322,11 @@ describe('POST /api/v1/planos/simular', () => {
 
   /*
     Os potes do que já está guardado pra meta (meta.guardados): o motor tira a
-    parte que foi pra meta do guardado antes de montar fôlego e reserva, e
-    limita a soma ao guardado — o servidor não trava nada, só confere as casas.
+    parte que foi pra meta do que fica fora dela (é com isso que a reserva
+    sugerida compara), e limita a soma ao guardado — o servidor não trava nada,
+    só confere as casas.
   */
-  it('meta com potes: o plano tira o que foi pra meta do fôlego e limita ao guardado', async () => {
+  it('meta com potes: o plano tira o que foi pra meta do que fica fora dela e limita ao guardado', async () => {
     const guardados = [
       { id: 'pote-cdb', nome: 'CDB', valor: 100, rendimentoMensal: 0.0085 },
       { id: 'pote-poupanca', nome: 'Poupança', valor: 20.5 },
@@ -335,17 +336,17 @@ describe('POST /api/v1/planos/simular', () => {
     expect(res.body).toEqual({ resultado: comoJson(gerarPlano(structuredClone(comPotes))) });
     expect(res.body.resultado.guardadoNaMeta).toBe(120.5);
     expect(res.body.resultado.perfil.meta.guardados).toEqual(guardados);
-    // 150 guardados, 120,50 na meta: sobram 29,50 pro fôlego
-    expect(res.body.resultado.folego.atual).toBe(29.5);
+    // 150 guardados, 120,50 na meta: sobram 29,50 fora dela
+    expect(res.body.resultado.reservaSugerida.foraDaMeta).toBe(29.5);
 
     const semPotes = await simular({ ...CAIO, meta: { tipo: 'viagem', valorAlvo: 5000 } }).expect(200);
     expect(semPotes.body.resultado.guardadoNaMeta).toBe(0);
-    expect(semPotes.body.resultado.folego.atual).toBe(150);
+    expect(semPotes.body.resultado.reservaSugerida.foraDaMeta).toBe(150);
 
     // potes somando mais do que o guardado passam: o motor usa no máximo o guardado
     const alem = await simular({ ...CAIO, meta: { tipo: 'viagem', valorAlvo: 5000, guardados: [{ id: 'p', nome: 'CDB', valor: 900 }] } }).expect(200);
     expect(alem.body.resultado.guardadoNaMeta).toBe(150);
-    expect(alem.body.resultado.folego.atual).toBe(0);
+    expect(alem.body.resultado.reservaSugerida.foraDaMeta).toBe(0);
   });
 
   it('meta e potes com casas demais (dinheiro: 2, rendimento: 4) → 400 por campo, como no perfil salvo', async () => {

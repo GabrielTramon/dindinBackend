@@ -14,8 +14,9 @@ const gastos = (valor: number) => (valor > 0 ? [{ categoria: "mercado", valor }]
 
 /*
   As projeções seguem o caminho da cascata, não só o mês atual.
-  "Nesse ritmo" quer dizer "seguindo o plano": se hoje o aporte vai pro
-  fôlego, a dívida é projetada com o ritmo que ela recebe depois.
+  "Nesse ritmo" quer dizer "seguindo o plano": se hoje o aporte vai pra dívida
+  cara, a dívida média é projetada com o ritmo que ela recebe depois. Desde
+  26/11/2026 não há fôlego nem reserva no caminho: cara → média → meta.
 */
 
 const base: Perfil = {
@@ -29,88 +30,60 @@ const base: Perfil = {
   guardado: 0,
 };
 
-describe("projeção da dívida cara no degrau 0", () => {
-  it("não alarma quando o fôlego absorve o aporte do mês: projeta com o ritmo do degrau 1", () => {
-    // custoTotal 1800 → fôlego 1000, falta 1000; excedente 1200; aporte0 720 (< falta: mês 1 inteiro vai pro fôlego)
+describe("projeção da dívida cara sem nada guardado", () => {
+  it("a dívida recebe o aporte desde o primeiro mês: nada espera um fôlego", () => {
+    // excedente 1200; com dívida cara o equilibrado guarda 40%: 480 por mês na dívida
     const p = gerarPlano({ ...base, dividas: [{ tipo: "rotativo", saldo: 2000 }] });
-    expect(p.degrau).toBe(0);
-    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "folego", valor: 720 })]);
-    // este mês a dívida não recebe nada — mesmo assim tem prazo, porque o ritmo muda depois
-    expect(p.dividas.mesesParaQuitarCaras).not.toBeNull();
-    expect(p.dividas.mesesParaQuitarCaras!).toBeGreaterThan(2);
+    expect(p.degrau).toBe(1);
+    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "divida_cara", valor: 480 })]);
+    expect(p.dividas.mesesParaQuitarCaras).toBe(simularQuitacao(p.dividas.caras, 480));
+    expect(p.dividas.mesesParaQuitarCaras).toBe(7);
     expect(p.proximosPassos.some((t) => t.includes("não é opcional"))).toBe(false);
     // uma dívida só: o verbo concorda com ela
     expect(p.proximosPassos.some((t) => t.includes("o rotativo do cartão zera em"))).toBe(true);
   });
 
-  it("o prazo da dívida no degrau 0 é maior do que seria já no degrau 1", () => {
-    const semFolego = gerarPlano({ ...base, dividas: [{ tipo: "rotativo", saldo: 2000 }] });
-    const comFolego = gerarPlano({
+  it("o guardado não muda o prazo da dívida: com ou sem ele, o mesmo", () => {
+    const semNada = gerarPlano({ ...base, dividas: [{ tipo: "rotativo", saldo: 2000 }] });
+    const comGuardado = gerarPlano({
       ...base,
       dividas: [{ tipo: "rotativo", saldo: 2000 }],
       guardado: 1000,
     });
-    expect(comFolego.degrau).toBe(1);
-    expect(semFolego.dividas.mesesParaQuitarCaras!).toBeGreaterThan(
-      comFolego.dividas.mesesParaQuitarCaras!,
-    );
+    expect(semNada.degrau).toBe(1);
+    expect(comGuardado.degrau).toBe(1);
+    expect(semNada.dividas.mesesParaQuitarCaras).toBe(comGuardado.dividas.mesesParaQuitarCaras);
   });
 
   it("continua null quando nem o ritmo de regime cobre os juros", () => {
     const p = gerarPlano({ ...base, dividas: [{ tipo: "rotativo", saldo: 40000 }] });
-    expect(p.degrau).toBe(0);
+    expect(p.degrau).toBe(1);
     expect(p.dividas.mesesParaQuitarCaras).toBeNull();
     expect(p.proximosPassos.some((t) => t.includes("não é opcional"))).toBe(true);
   });
 });
 
-describe("projeção da reserva", () => {
-  it("no degrau 0 sem dívida: fôlego primeiro, depois o ritmo do degrau 2", () => {
-    // fôlego 1000 (falta 1000), aporte0 720 → 2 meses de fôlego (1440 aportados)
-    // reserva alvo 5400, falta 5400 − 1440 = 3960 no ritmo do degrau 2 (600) → 7 meses
-    const p = gerarPlano(base);
-    expect(p.degrau).toBe(0);
-    const aporte0 = p.resumo.excedente * proporcaoAporte(p.perfil.ritmo, 0);
-    const mesesFolego = Math.ceil(p.folego.falta / aporte0);
-    const faltaDepois = p.reserva.falta - mesesFolego * aporte0;
-    const aporte2 = p.resumo.excedente * proporcaoAporte(p.perfil.ritmo, 2);
-    expect(p.reserva.mesesParaCompletar).toBe(mesesFolego + Math.ceil(faltaDepois / aporte2));
-    expect(p.reserva.mesesParaCompletar).toBe(9);
-  });
-
-  it("no degrau 2 continua sendo falta ÷ aporte, contando este mês", () => {
-    const p = gerarPlano({ ...base, guardado: 1000 });
-    expect(p.degrau).toBe(2);
-    expect(p.reserva.mesesParaCompletar).toBe(Math.ceil(p.reserva.falta / p.aporte));
-  });
-
-  it("custos zero: fôlego e reserva coincidem e fecham no mesmo mês", () => {
-    const p = gerarPlano({ ...base, moradia: "pais", custoMoradia: 0, gastosFixos: gastos(0) });
-    expect(p.folego.alvo).toBe(300);
-    expect(p.reserva.alvo).toBe(300);
-    expect(p.reserva.mesesParaCompletar).toBe(1);
-  });
-
+describe("projeção em modo corte", () => {
   it("em modo corte não há projeção", () => {
     const p = gerarPlano({ ...base, gastosFixos: gastos(2500), dividas: [{ tipo: "rotativo", saldo: 500 }] });
     expect(p.modoCorte).toBe(true);
-    expect(p.reserva.mesesParaCompletar).toBeNull();
     expect(p.dividas.mesesParaQuitarCaras).toBeNull();
+    expect(p.dividas.mesesParaQuitarMedias).toBeNull();
   });
 });
 
 describe("projeção da dívida média", () => {
-  it("espera a reserva fechar e só então recebe o ritmo do degrau 3", () => {
+  it("sem dívida cara na frente, recebe o ritmo do degrau 3 desde o primeiro mês (não espera reserva)", () => {
     const p = gerarPlano({
       ...base,
       guardado: 1000,
       dividas: [{ tipo: "financiamento", saldo: 6000, parcela: 300 }],
     });
-    expect(p.degrau).toBe(2);
-    expect(p.reserva.mesesParaCompletar).not.toBeNull();
-    // durante a espera a parcela sozinha não zera; o prazo total passa do prazo da reserva
-    expect(p.dividas.mesesParaQuitarMedias).not.toBeNull();
-    expect(p.dividas.mesesParaQuitarMedias!).toBeGreaterThan(p.reserva.mesesParaCompletar!);
+    expect(p.degrau).toBe(3);
+    // excedente 900 (a parcela sai do custo) × 20% = 180 por mês, mais a parcela
+    expect(p.aporte).toBe(180);
+    expect(p.dividas.mesesParaQuitarMedias).toBe(simularQuitacao(p.dividas.medias, 180));
+    expect(p.dividas.mesesParaQuitarMedias).toBe(15);
   });
 
   it("não desiste durante a espera só porque a parcela ainda não cobre os juros", () => {
@@ -133,27 +106,29 @@ describe("o ritmo atravessa as projeções", () => {
   };
 
   it("a projeção usa o aporte que o piso deixou, não o que o ritmo pediu", () => {
-    const acelerado = gerarPlano({ ...apertado, ritmo: "acelerado" });
-    const equilibrado = gerarPlano({ ...apertado, ritmo: "equilibrado" });
-    expect(acelerado.degrau).toBe(2);
+    // uma dívida média sem parcela: excedente 500, o acelerado pede 150 e o piso segura em 100
+    const comMedia: Perfil = { ...apertado, dividas: [{ tipo: "financiamento", saldo: 3000 }] };
+    const acelerado = gerarPlano({ ...comMedia, ritmo: "acelerado" });
+    const equilibrado = gerarPlano({ ...comMedia, ritmo: "equilibrado" });
+    expect(acelerado.degrau).toBe(3);
     expect(acelerado.piso.mordeu).toBe(true);
+    expect(acelerado.aporte).toBe(100);
     expect(acelerado.aporte).toBe(equilibrado.aporte);
     // mesmo aporte efetivo, mesmo prazo. Se a projeção lesse a tabela do
-    // acelerado em vez do aporte, a reserva fecharia antes no papel e o plano
+    // acelerado em vez do aporte, a dívida zeraria antes no papel e o plano
     // estaria mentindo sobre o próprio número que mandou guardar.
-    expect(acelerado.reserva.mesesParaCompletar).toBe(
-      Math.ceil(acelerado.reserva.falta / acelerado.aporte),
-    );
-    expect(acelerado.reserva.mesesParaCompletar).toBe(equilibrado.reserva.mesesParaCompletar);
+    expect(acelerado.dividas.mesesParaQuitarMedias).toBe(simularQuitacao(acelerado.dividas.medias, 100));
+    expect(acelerado.dividas.mesesParaQuitarMedias).toBe(equilibrado.dividas.mesesParaQuitarMedias);
   });
 
-  it("no leve o fôlego demora mais e a dívida cara é projetada com o ritmo leve", () => {
-    const comDivida = { ...base, dividas: [{ tipo: "rotativo", saldo: 2000 } as const] };
+  it("no leve a dívida cara é projetada com o ritmo leve", () => {
+    const comDivida = { ...base, dividas: [{ tipo: "rotativo", saldo: 1000 } as const] };
     const leve = gerarPlano({ ...comDivida, ritmo: "leve" });
     const acelerado = gerarPlano({ ...comDivida, ritmo: "acelerado" });
-    expect(leve.degrau).toBe(0);
-    expect(leve.aporte).toBe(540); // 1200 × 0,45
-    expect(acelerado.aporte).toBe(900); // 1200 × 0,75, dentro da margem
+    expect(leve.degrau).toBe(1);
+    expect(leve.aporte).toBe(240); // 1200 × 0,2
+    expect(acelerado.aporte).toBe(720); // 1200 × 0,6, dentro da margem
+    expect(leve.dividas.mesesParaQuitarCaras).toBe(simularQuitacao(leve.dividas.caras, 240));
     expect(leve.dividas.mesesParaQuitarCaras!).toBeGreaterThan(
       acelerado.dividas.mesesParaQuitarCaras!,
     );
@@ -166,7 +141,8 @@ describe("o ritmo atravessa as projeções", () => {
       custoMoradia: 0,
       moradia: "pais",
       gastosFixos: gastos(1181.38),
-      dividas: [{ tipo: "emprestimo", saldo: 21901.62, taxaAnual: 0.9 }],
+      // juros de ~R$ 660 por mês: o leve (R$ 402) não vence, o equilibrado (R$ 805) vence
+      dividas: [{ tipo: "emprestimo", saldo: 12000, taxaAnual: 0.9 }],
       guardado: 1000,
     };
     const leve = gerarPlano({ ...naoQuitaNoLeve, ritmo: "leve" });
@@ -248,10 +224,10 @@ describe("parcela maior que o saldo", () => {
 
 /*
   Quando a dívida cara zera, a parcela dela sai do orçamento: a sobra cresce e o
-  aporte da reserva cresce junto. Projetar a reserva com a sobra apertada de hoje
-  prometia "4 anos e 4 meses" pra algo que fecha em pouco mais de um ano.
+  aporte do passo seguinte (a dívida média) cresce junto. Projetar com a sobra
+  apertada de hoje prometia anos a mais do que o plano de verdade leva.
 */
-describe("a reserva depois da dívida cara usa a parcela liberada", () => {
+describe("depois da dívida cara, a dívida média usa a parcela liberada", () => {
   const comEmprestimo: Perfil = {
     rendaMensal: 3000,
     tipoRenda: "clt",
@@ -263,38 +239,38 @@ describe("a reserva depois da dívida cara usa a parcela liberada", () => {
     guardado: 1000,
   };
 
-  it("excedente 300 hoje; 1.700 quando o empréstimo zera → reserva em 4 + ⌈7.100 / 850⌉ = 13 meses", () => {
-    const p = gerarPlano(comEmprestimo);
-    expect(p.degrau).toBe(1);
-    expect(p.resumo.excedente).toBe(300);
-    expect(p.dividas.mesesParaQuitarCaras).toBe(4);
-    expect(p.reserva).toMatchObject({ alvo: 8100, falta: 7100 });
-    // o equilibrado guarda metade da sobra na reserva: 1.700 × 0,5 = 850
-    const aporteDepois = Math.floor(1700 * proporcaoAporte("equilibrado", 2));
-    expect(p.reserva.mesesParaCompletar).toBe(4 + Math.ceil(7100 / aporteDepois));
-    expect(p.reserva.mesesParaCompletar).toBe(13);
-  });
-
-  it("sem parcela informada nada muda: o aporte depois das caras é o de hoje", () => {
-    const p = gerarPlano({ ...comEmprestimo, dividas: [{ tipo: "rotativo", saldo: 1000 }] });
-    const aporte2 = Math.floor(p.resumo.excedente * proporcaoAporte("equilibrado", 2));
+  it("sem parcela informada nada muda: depois das caras, a média recebe o aporte de hoje", () => {
+    const p = gerarPlano({
+      ...comEmprestimo,
+      dividas: [
+        { tipo: "rotativo", saldo: 1000 },
+        { tipo: "financiamento", saldo: 6000 },
+      ],
+    });
     const caras = p.dividas.mesesParaQuitarCaras!;
-    expect(p.reserva.mesesParaCompletar).toBe(caras + Math.ceil(p.reserva.falta / aporte2));
+    expect(caras).toBeGreaterThan(0);
+    const aporte3 = Math.floor(p.resumo.excedente * proporcaoAporte("equilibrado", 3));
+    const esperado = simularQuitacao(p.dividas.medias, {
+      extra: (mes) => (mes > caras ? aporte3 : 0),
+      regimeAPartirDe: caras + 1,
+    });
+    expect(esperado).not.toBeNull();
+    expect(p.dividas.mesesParaQuitarMedias).toBe(esperado);
   });
 
-  it("a dívida média também começa a ser antecipada com a parcela da cara de volta", () => {
+  it("a dívida média começa a ser antecipada quando a cara zera, com a parcela da cara de volta", () => {
     const comMedia: Perfil = {
       ...comEmprestimo,
       dividas: [...comEmprestimo.dividas, { tipo: "financiamento", saldo: 20000, parcela: 600 }],
       rendaMensal: 3600,
     };
     const p = gerarPlano(comMedia);
-    const inicio = p.reserva.mesesParaCompletar!;
+    // excedente 300 hoje; 1.700 quando o empréstimo zera
+    expect(p.resumo.excedente).toBe(300);
+    expect(p.dividas.mesesParaQuitarCaras).toBe(4);
+    const inicio = p.dividas.mesesParaQuitarCaras!;
     const excedenteDepois = p.resumo.excedente + 1400;
-    // a reserva usou a sobra com a parcela de volta…
-    const aporte2 = Math.floor(excedenteDepois * proporcaoAporte("equilibrado", 2));
-    expect(inicio).toBe(p.dividas.mesesParaQuitarCaras! + Math.ceil(p.reserva.falta / aporte2));
-    // …e a média também: extra zero até a reserva fechar, depois o aporte do degrau 3 sobre a sobra maior
+    // extra zero até a cara zerar (só a parcela), depois o aporte do degrau 3 sobre a sobra maior
     const aporte3 = Math.floor(excedenteDepois * proporcaoAporte("equilibrado", 3));
     const esperado = simularQuitacao(p.dividas.medias, {
       extra: (mes) => (mes > inicio ? aporte3 : 0),
@@ -310,26 +286,26 @@ describe("a reserva depois da dívida cara usa a parcela liberada", () => {
   R$ 578 … O que fica — R$ 1.073" somava um real a mais do que a sobra.
 */
 describe("aporte + livre fecham no excedente exibido", () => {
-  it("ritmo leve na reserva (0,35 × 1.650 = 577,5): aporte 577, livre 1.073", () => {
+  it("ritmo leve na meta (0,1 × 1.655 = 165,5): aporte 165, livre 1.490", () => {
     const p = gerarPlano({
       rendaMensal: 2500,
       tipoRenda: "clt",
       idade: 22,
       moradia: "pais",
       custoMoradia: 0,
-      gastosFixos: gastos(850),
+      gastosFixos: gastos(845),
       dividas: [],
       guardado: 1000,
       ritmo: "leve",
     });
-    expect(p.degrau).toBe(2);
-    expect(p.resumo.excedente).toBe(1650);
-    expect(p.aporte).toBe(577);
-    expect(p.livre).toBe(1073);
-    expect(p.proximosPassos[0]).toContain("Separe R$\u00a0577");
+    expect(p.degrau).toBe(4);
+    expect(p.resumo.excedente).toBe(1655);
+    expect(p.aporte).toBe(165);
+    expect(p.livre).toBe(1490);
+    expect(p.proximosPassos[0]).toContain("Separe R$\u00a0165");
     // o passo n\u00e3o afirma quanto fica livre: os potes da pessoa mudam esse n\u00famero
     // (quem diz o valor \u00e9 o cart\u00e3o, que conhece os potes)
-    expect(p.proximosPassos[0]).not.toContain("R$\u00a01.073");
+    expect(p.proximosPassos[0]).not.toContain("R$\u00a01.490");
   });
 
   it("em qualquer ritmo e renda com centavos, os valores arredondados somam o excedente arredondado", () => {

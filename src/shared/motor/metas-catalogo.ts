@@ -77,15 +77,24 @@ export const ICONE_GRUPO_PADRAO = "Tag";
 /** O grupo que o sistema cria com o aporte do plano. A pessoa edita o valor; o slug não. */
 export const SLUG_GRUPO_SISTEMA = "guardar";
 
+/**
+ * O pote da reserva de emergência, que a pessoa liga se quiser: desde
+ * 26/11/2026 a reserva não é passo do plano (Plano.reservaSugerida diz quanto
+ * seria bom ter). Não conta pra meta: reserva é pra imprevisto.
+ */
+export const SLUG_GRUPO_RESERVA = "reserva";
+
 /*
   `contaParaMeta` é só o PADRÃO do cartão: a pessoa liga e desliga o boolean em
   qualquer grupo. Guardar nasce desligado porque o dinheiro dele já está na
-  cascata (fôlego, dívida, reserva) — contar de novo na meta seria prometer o
-  mesmo real duas vezes. Investimento e Emergência nascem ligados porque é
-  literalmente o dinheiro que a pessoa separa pra chegar em algum lugar.
+  cascata (as dívidas, depois a meta) — contar de novo na meta seria prometer o
+  mesmo real duas vezes. Investimento nasce ligado porque é literalmente o
+  dinheiro que a pessoa separa pra chegar em algum lugar; a Reserva, desligado
+  (é pra imprevisto, não pra meta).
 */
 export const GRUPOS_SUGERIDOS: readonly GrupoSugerido[] = [
   { slug: SLUG_GRUPO_SISTEMA, nome: "Guardar", icone: "PiggyBank", contaParaMeta: false, doSistema: true },
+  { slug: SLUG_GRUPO_RESERVA, nome: "Reserva", icone: "ShieldCheck", contaParaMeta: false },
   { slug: "investimento", nome: "Investimento", icone: "TrendingUp", contaParaMeta: true },
   { slug: "eu_mesmo", nome: "Eu mesmo", icone: "Smile", contaParaMeta: false },
   { slug: "namoro", nome: "Namoro", icone: "Heart", contaParaMeta: false },
@@ -93,7 +102,6 @@ export const GRUPOS_SUGERIDOS: readonly GrupoSugerido[] = [
   { slug: "casa", nome: "Casa", icone: "Home", contaParaMeta: false },
   { slug: "viagem", nome: "Viagem", icone: "Plane", contaParaMeta: false },
   { slug: "estudos", nome: "Estudos", icone: "GraduationCap", contaParaMeta: false },
-  { slug: "emergencia", nome: "Emergência", icone: "ShieldCheck", contaParaMeta: true },
   // quem é PJ ou informal recebe o bruto na conta: separar o imposto antes de
   // planejar é o que impede o plano de contar dinheiro que já tem dono
   { slug: "imposto", nome: "Imposto", icone: "Receipt", contaParaMeta: false, sugeridoPara: ["pj", "informal"] },

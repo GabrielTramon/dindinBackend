@@ -37,8 +37,7 @@ const base: Perfil = {
 
 /** O que os prazos de um plano dizem — pra comparar dois planos de uma vez. */
 const prazos = (p: Plano) => ({
-  folego: p.folego,
-  reserva: p.reserva,
+  reservaSugerida: p.reservaSugerida,
   dividas: p.dividas,
   aporte: p.aporte,
   alocacoes: p.alocacoes,
@@ -139,26 +138,46 @@ describe("o 13º nos prazos", () => {
     expect(com.alocacoes).toEqual(sem.alocacoes);
   });
 
-  it("encurta a reserva: R$ 5.000 a R$ 500 por mês eram 10 meses; com R$ 3.000 em dezembro, 4", () => {
-    const sem = gerarPlano(base, { hoje });
-    const com = gerarPlano({ ...base, decimoTerceiro: true }, { hoje });
-    expect(sem.degrau).toBe(2);
-    expect(sem.aporte).toBe(500);
-    expect(sem.reserva.mesesParaCompletar).toBe(10);
-    // set 500 · out 500 · nov 500 · dez 500 + 3.000 = 5.000
-    expect(com.reserva.mesesParaCompletar).toBe(4);
-    expect(com.decimoTerceiro).toEqual({ valor: 3000, primeiroMes: 4, destino: "reserva", sobraParaAMeta: 0 });
+  it("encurta a meta: R$ 5.000 a R$ 200 por mês eram 25 meses; com R$ 3.000 em dezembro, 10", () => {
+    const perfil: Perfil = { ...base, meta: { tipo: "viagem", valorAlvo: 5000 } };
+    const sem = gerarPlano(perfil, { hoje });
+    const com = gerarPlano({ ...perfil, decimoTerceiro: true }, { hoje });
+    expect(sem.degrau).toBe(4);
+    expect(sem.aporte).toBe(200);
+    expect(caminhoDoPlano(sem, { hoje }).meta?.projecao.meses).toBe(25);
+    // set 200 · out 200 · nov 200 · dez 200 + 3.000 = 3.800; faltam 1.200 a R$ 200 → mais 6 meses
+    expect(caminhoDoPlano(com, { hoje }).meta?.projecao.meses).toBe(10);
+    expect(com.decimoTerceiro).toEqual({ valor: 3000, primeiroMes: 4, destino: "metas", sobraParaAMeta: 0 });
   });
 
-  it("fecha o fôlego mesmo com o Guardar em 0%", () => {
-    const zerado = { ...base, guardado: 0, aporteEscolhido: 0 };
-    expect(gerarPlano(zerado, { hoje }).folego.mesesParaCompletar).toBeNull();
+  it("encurta a dívida média: o 13º cai nela quando ela é o passo da vez", () => {
+    const perfil: Perfil = { ...base, dividas: [{ tipo: "financiamento", saldo: 5000 }] };
+    const sem = gerarPlano(perfil, { hoje });
+    const com = gerarPlano({ ...perfil, decimoTerceiro: true }, { hoje });
+    expect(sem.degrau).toBe(3);
+    expect(sem.dividas.mesesParaQuitarMedias).toBe(34);
+    expect(com.dividas.mesesParaQuitarMedias).toBe(13);
+    expect(com.decimoTerceiro?.destino).toBe("divida_media");
+  });
+
+  it("com o Guardar em 0%, o 13º sozinho leva até a meta", () => {
+    const zerado: Perfil = { ...base, guardado: 0, aporteEscolhido: 0, meta: { tipo: "viagem", valorAlvo: 6000 } };
+    const semDecimo = gerarPlano(zerado, { hoje });
+    expect(caminhoDoPlano(semDecimo, { hoje }).meta?.projecao.meses).toBeNull();
     const com = gerarPlano({ ...zerado, decimoTerceiro: true }, { hoje });
-    expect(com.folego.mesesParaCompletar).toBe(4);
-    expect(com.decimoTerceiro?.destino).toBe("folego");
+    // R$ 3.000 em dezembro de 2026 (mês 4) e mais R$ 3.000 em dezembro de 2027 (mês 16)
+    const caminho = caminhoDoPlano(com, { hoje });
+    expect(caminho.meta?.projecao.meses).toBe(16);
+    expect(com.decimoTerceiro?.destino).toBe("metas");
     // o cartão do topo diz o prazo, não "Parado"
-    const r = respostaDoPlano(com, { simulacoes: [], hoje });
-    expect(r.modo === "plano" && r.tempo.tipo).toBe("prazo");
+    const r = respostaDoPlano(com, { projecaoMeta: caminho.meta?.projecao, simulacoes: [], hoje });
+    expect(r.modo === "plano" && r.tempo).toMatchObject({ tipo: "prazo", meses: 16 });
+    const parado = respostaDoPlano(semDecimo, {
+      projecaoMeta: caminhoDoPlano(semDecimo, { hoje }).meta?.projecao,
+      simulacoes: [],
+      hoje,
+    });
+    expect(parado.modo === "plano" && parado.tempo.tipo).toBe("parado");
   });
 
   it("quita no ano uma dívida que o mês a mês não vence", () => {
@@ -170,31 +189,44 @@ describe("o 13º nos prazos", () => {
     expect(com.diagnosticoCaras).toBeNull();
   });
 
-  it("o que sobra do 13º depois de quitar a dívida vai pra reserva no mesmo mês", () => {
-    // cartão de R$ 2.500 com R$ 1.050 por mês: zera no mês 4 dos dois jeitos
-    const perfil: Perfil = { ...base, gastosFixos: gastos(1500), dividas: [{ tipo: "rotativo", saldo: 2500 }] };
+  it("o que sobra do 13º depois de quitar a dívida cara já começa a meta, no mesmo mês", () => {
+    // cartão de R$ 2.500 com R$ 600 por mês: sem 13º zera no mês 7; com ele, dezembro (mês 4)
+    // recebe 600 + 3.000, zera o cartão e sobra o resto pra Viagem
+    const perfil: Perfil = {
+      ...base,
+      gastosFixos: gastos(1500),
+      dividas: [{ tipo: "rotativo", saldo: 2500 }],
+      meta: { tipo: "viagem", valorAlvo: 3000 },
+    };
     const sem = gerarPlano(perfil, { hoje });
     const com = gerarPlano({ ...perfil, decimoTerceiro: true }, { hoje });
-    expect(sem.dividas.mesesParaQuitarCaras).toBe(4);
+    expect(sem.aporte).toBe(600);
+    expect(sem.dividas.mesesParaQuitarCaras).toBe(7);
     expect(com.dividas.mesesParaQuitarCaras).toBe(4);
     expect(com.decimoTerceiro?.destino).toBe("divida_cara");
-    // reserva: faltam 3.500 a R$ 750 por mês. Sem 13º, 5 meses depois do cartão (9);
-    // com ele, os R$ 3.000 que passaram do cartão já entram em dezembro e falta 1 mês
-    expect(sem.reserva.mesesParaCompletar).toBe(9);
-    expect(com.reserva.mesesParaCompletar).toBe(5);
+    expect(com.decimoTerceiro?.sobraParaAMeta).toBe(1633.3);
+    // meta de 3.000 a R$ 300 por mês depois do cartão: sem 13º, 7 + 10 = 17;
+    // com ele, começa com 1.633,30 em dezembro e faltam 1.366,70 = mais 5 meses → 9
+    expect(caminhoDoPlano(sem, { hoje }).meta?.projecao.meses).toBe(17);
+    expect(caminhoDoPlano(com, { hoje }).meta?.projecao.meses).toBe(9);
   });
 
-  it("o que sobra do 13º quando a reserva fecha já começa a meta", () => {
-    const perfil: Perfil = { ...base, guardado: 2000, meta: { tipo: "viagem", valorAlvo: 3000 } };
+  it("o que sobra do 13º quando a dívida média acaba já começa a meta", () => {
+    const perfil: Perfil = {
+      ...base,
+      dividas: [{ tipo: "financiamento", saldo: 1500 }],
+      meta: { tipo: "viagem", valorAlvo: 3000 },
+    };
     const sem = gerarPlano(perfil, { hoje });
     const com = gerarPlano({ ...perfil, decimoTerceiro: true }, { hoje });
-    // reserva: faltam 4.000; em dezembro, 2.000 do mês a mês + 3.000 do 13º → sobram 1.000
-    expect(com.reserva.mesesParaCompletar).toBe(4);
-    expect(com.decimoTerceiro?.sobraParaAMeta).toBe(1000);
-    // meta de 3.000 a R$ 300 por mês depois da reserva: sem 13º, 8 + 10 = 18;
-    // com ele, começa com 1.000 em dezembro e faltam 2.000 = mais 7 meses → 11
-    expect(caminhoDoPlano(sem, { hoje }).meta?.projecao.meses).toBe(18);
-    expect(caminhoDoPlano(com, { hoje }).meta?.projecao.meses).toBe(11);
+    expect(sem.degrau).toBe(3);
+    // financiamento: R$ 200 por mês; com o 13º, acaba em dezembro e sobram R$ 2.210,46
+    expect(sem.dividas.mesesParaQuitarMedias).toBe(9);
+    expect(com.dividas.mesesParaQuitarMedias).toBe(4);
+    expect(com.decimoTerceiro?.sobraParaAMeta).toBe(2210.46);
+    // meta de 3.000 a R$ 200 por mês: sem 13º, 9 + 15 = 24; com ele, faltam 789,54 → mais 4 meses → 8
+    expect(caminhoDoPlano(sem, { hoje }).meta?.projecao.meses).toBe(24);
+    expect(caminhoDoPlano(com, { hoje }).meta?.projecao.meses).toBe(8);
   });
 
   it("no degrau 4 vai direto pra meta, e o cartão, o caminho e o ritmo dizem o mesmo prazo", () => {
@@ -207,19 +239,20 @@ describe("o 13º nos prazos", () => {
     };
     const plano = gerarPlano(perfil, { hoje });
     expect(plano.degrau).toBe(4);
-    expect(plano.aporte).toBe(600);
+    expect(plano.aporte).toBe(400);
     const caminho = caminhoDoPlano(plano, { hoje });
-    // sem 13º: 10.000 / 600 = 17 meses; com: 2.400 + 3.000 em dezembro, e 600 por mês → 12
-    expect(caminho.meta?.projecao.meses).toBe(12);
+    // sem 13º: 10.000 / 400 = 25 meses; com: 1.600 + 3.000 em dezembro, 400 por mês e o
+    // 13º do dezembro seguinte (mês 16) → 16
+    expect(caminho.meta?.projecao.meses).toBe(16);
     const r = respostaDoPlano(plano, {
       projecaoMeta: caminho.meta?.projecao,
       simulacoes: simularRitmos(perfil, { hoje }),
       hoje,
     });
     if (r.modo !== "plano" || r.tempo.tipo !== "prazo") throw new Error("esperava prazo");
-    expect(r.tempo.meses).toBe(12);
+    expect(r.tempo.meses).toBe(16);
     const equilibrado = r.segmentos.find((s) => s.ritmo === "equilibrado")!;
-    expect(equilibrado.descricaoSr).toContain(formatMeses(12));
+    expect(equilibrado.descricaoSr).toContain(formatMeses(16));
     expect(r.decimo).toBe(`Os prazos já contam com o 13º: em dezembro de 2026, cerca de ${formatBRL(3000)} vão pra Viagem.`);
   });
 
@@ -240,13 +273,13 @@ describe("o 13º nos prazos", () => {
     const plano = gerarPlano(perfil, { hoje });
     const r = respostaDoPlano(plano, { simulacoes: [], hoje });
     if (r.modo !== "plano" || r.tempo.tipo !== "ano") throw new Error("esperava ano");
-    expect(r.tempo.valor).toBe(600 * 12 + 3000);
+    expect(r.tempo.valor).toBe(400 * 12 + 3000);
   });
 
   it("o cartão diz pra onde o 13º vai", () => {
     const r = respostaDoPlano(gerarPlano({ ...base, decimoTerceiro: true }, { hoje }), { simulacoes: [], hoje });
     expect(r.modo === "plano" && r.decimo).toBe(
-      `Os prazos já contam com o 13º: em dezembro de 2026, cerca de ${formatBRL(3000)} vão pra reserva.`,
+      `Os prazos já contam com o 13º: em dezembro de 2026, cerca de ${formatBRL(3000)} vão pro que você guarda.`,
     );
     const sem = respostaDoPlano(gerarPlano(base, { hoje }), { simulacoes: [], hoje });
     expect(sem.modo === "plano" && sem.decimo).toBeUndefined();

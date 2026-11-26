@@ -4,7 +4,7 @@
 */
 
 import { DESCONTO_VT_MAXIMO } from "./config";
-import type { Beneficio, BeneficiosDoMes, GastoFixo, TipoBeneficio } from "./types";
+import type { Beneficio, BeneficiosDoMes, GastoFixo, PagamentoDoVale, PagoCom, TipoBeneficio } from "./types";
 import { arredondar } from "./format";
 
 /*
@@ -83,63 +83,124 @@ export function valorDoBeneficio(
   return arredondar((beneficios ?? []).filter((b) => b.tipo === tipo).reduce((acc, b) => acc + valorValido(b.valor), 0));
 }
 
+/** Um gasto como o perfil guarda ou como o onboarding ainda está digitando (valor em branco). */
+type GastoDigitado = Pick<GastoFixo, "categoria" | "pagoCom"> & { valor?: number };
+
 /**
  * Quanto dos vales paga gasto fixo — e quanto fica no cartão sem uso.
  *
- * Os específicos pagam primeiro, cada um os seus gastos, na ordem do catálogo;
- * o "outro" vem por último e paga o que eles não pagaram. Nada passa do valor
- * do gasto: R$ 800 de VR com R$ 300 de mercado pagam 300, e os 500 ficam em
- * `semUso`. Tudo em centavos, como o resto do motor.
+ * Primeiro vale a ESCOLHA da pessoa (`GastoFixo.pagoCom`, pedido do dono em
+ * 26/11/2026: "um campo nas despesas perguntando se pode ser pago com o vale ou
+ * vai ser direto com o salário"): o gasto marcado com um vale é pago por ele;
+ * marcado "salário", nenhum vale encosta nele. Um vale que ela já não tem não
+ * paga nada (o gasto fica no salário, como a tela mostra).
+ *
+ * Depois, só nos gastos SEM escolha, o automático de sempre: os específicos
+ * pagam os seus gastos, na ordem do catálogo; o "outro" vem por último e paga
+ * o que eles não pagaram. Nada passa do valor do gasto: R$ 800 de VR com R$ 300
+ * de mercado pagam 300, e os 500 ficam em `semUso`. Sem nenhuma escolha, o
+ * resultado é o de antes, centavo por centavo.
  *
  * Aceita o rascunho do onboarding (valor em branco conta como nada): a
  * pergunta dos gastos mostra "os vales pagam R$ X" com esta mesma conta.
  */
 export function aplicarBeneficios(
   beneficios: readonly ValeDigitado[] | undefined,
-  gastos: readonly (Pick<GastoFixo, "categoria"> & { valor?: number })[],
+  gastos: readonly GastoDigitado[],
 ): BeneficiosDoMes {
   const lista = (beneficios ?? []).filter((b) => valorValido(b.valor) > 0);
   const total = arredondar(lista.reduce((acc, b) => acc + valorValido(b.valor), 0));
-  if (total === 0) return { total: 0, pagaGastos: 0, semUso: 0 };
+  if (total === 0) return { total: 0, pagaGastos: 0, semUso: 0, pagamentos: [] };
 
+  // o saldo de cada tipo de vale (dois "outro" somam: pagam a mesma coisa)
+  const saldo = new Map<TipoBeneficio, number>();
+  for (const b of lista) saldo.set(b.tipo, (saldo.get(b.tipo) ?? 0) + valorValido(b.valor));
   // o que falta pagar de cada gasto; o vale vai descontando daqui
   const falta = gastos.map((g) => valorValido(g.valor));
-  const ordem = [...lista].sort((a, b) => ordemNoCatalogo(a.tipo) - ordemNoCatalogo(b.tipo));
-
+  const pagamentos: PagamentoDoVale[] = [];
   let pagaGastos = 0;
-  for (const b of ordem) {
-    let saldo = valorValido(b.valor);
-    const paga = beneficioPorTipo(b.tipo)?.paga ?? null;
+
+  function pagar(i: number, tipo: TipoBeneficio) {
+    const disponivel = saldo.get(tipo) ?? 0;
+    const pago = Math.min(disponivel, falta[i]);
+    if (!(pago > 0)) return;
+    falta[i] -= pago;
+    saldo.set(tipo, disponivel - pago);
+    pagaGastos += pago;
+    pagamentos.push({ indice: i, tipo, valor: arredondar(pago) });
+  }
+
+  // 1) a escolha da pessoa
+  gastos.forEach((g, i) => {
+    if (g.pagoCom !== undefined && g.pagoCom !== "salario") pagar(i, g.pagoCom);
+  });
+
+  // 2) o automático, só nos gastos sem escolha
+  const tipos = [...saldo.keys()].sort((a, b) => ordemNoCatalogo(a) - ordemNoCatalogo(b));
+  for (const tipo of tipos) {
+    const paga = beneficioPorTipo(tipo)?.paga ?? null;
     // a ordem dos slugs é a ordem de preferência; `null` passa pelos gastos na ordem da lista
     const indices =
       paga === null
         ? falta.map((_, i) => i)
         : paga.flatMap((slug) => gastos.flatMap((g, i) => (g.categoria === slug ? [i] : [])));
     for (const i of indices) {
-      if (saldo <= 0) break;
-      const pago = Math.min(saldo, falta[i]);
-      falta[i] -= pago;
-      saldo -= pago;
-      pagaGastos += pago;
+      if (gastos[i].pagoCom === undefined) pagar(i, tipo);
     }
   }
 
   const paga = arredondar(pagaGastos);
-  return { total, pagaGastos: paga, semUso: arredondar(total - paga) };
+  return { total, pagaGastos: paga, semUso: arredondar(total - paga), pagamentos };
+}
+
+/**
+ * Quem a tela mostra pagando um gasto: a escolha da pessoa, se o vale dela
+ * ainda existe; sem escolha, o vale que mais paga ele no automático; senão, o
+ * salário. É a MESMA conta do plano (recebe os `pagamentos` de aplicarBeneficios).
+ */
+export function quemPaga(
+  gasto: Pick<GastoFixo, "pagoCom">,
+  indice: number,
+  beneficios: readonly ValeDigitado[] | undefined,
+  pagamentos: readonly PagamentoDoVale[],
+): PagoCom {
+  const tipos = new Set((beneficios ?? []).filter((b) => valorValido(b.valor) > 0).map((b) => b.tipo));
+  if (gasto.pagoCom !== undefined) return gasto.pagoCom === "salario" || tipos.has(gasto.pagoCom) ? gasto.pagoCom : "salario";
+  const deste = pagamentos.filter((p) => p.indice === indice).sort((a, b) => b.valor - a.valor);
+  return deste[0]?.tipo ?? "salario";
+}
+
+/** Os tipos de vale que a pessoa tem (com valor), na ordem do catálogo — as opções do "pago com". */
+export function tiposDeVale(beneficios: readonly ValeDigitado[] | undefined): TipoBeneficio[] {
+  const tipos = new Set((beneficios ?? []).filter((b) => valorValido(b.valor) > 0).map((b) => b.tipo));
+  return BENEFICIOS.filter((b) => tipos.has(b.tipo)).map((b) => b.tipo);
+}
+
+/** "VR", "VA", "VT" e o nome do "outro" — o rótulo curto do "pago com". */
+export function siglaDoVale(tipo: TipoBeneficio, beneficios?: readonly Pick<Beneficio, "tipo" | "nome">[]): string {
+  if (tipo === "refeicao") return "VR";
+  if (tipo === "alimentacao") return "VA";
+  if (tipo === "transporte") return "VT";
+  const outro = beneficios?.find((b) => b.tipo === "outro");
+  return outro ? nomeDoBeneficio(outro) : "Outro vale";
 }
 
 /**
  * Os vales (do catálogo, não o "outro") que não acham NENHUM gasto da lista pra
- * pagar. Sem o mercado na lista, o VR não paga nada e o plano fica igual ao de
- * quem não tem vale — a pergunta dos gastos usa isto pra lembrar a pessoa.
+ * pagar: nem um gasto marcado com ele, nem um gasto sem escolha que ele paga no
+ * automático. Sem o mercado na lista, o VR não paga nada e o plano fica igual
+ * ao de quem não tem vale — a pergunta dos gastos usa isto pra lembrar a pessoa.
  */
 export function beneficiosSemGasto(
   beneficios: readonly ValeDigitado[] | undefined,
-  gastos: readonly { categoria: string }[],
+  gastos: readonly Pick<GastoFixo, "categoria" | "pagoCom">[],
 ): BeneficioCatalogo[] {
-  const categorias = new Set(gastos.map((g) => g.categoria));
+  const automaticas = new Set(gastos.filter((g) => g.pagoCom === undefined).map((g) => g.categoria));
+  const escolhidos = new Set(gastos.map((g) => g.pagoCom));
   const tipos = new Set((beneficios ?? []).filter((b) => valorValido(b.valor) > 0).map((b) => b.tipo));
-  return BENEFICIOS.filter((b) => tipos.has(b.tipo) && b.paga !== null && !b.paga.some((slug) => categorias.has(slug)));
+  return BENEFICIOS.filter(
+    (b) => tipos.has(b.tipo) && b.paga !== null && !escolhidos.has(b.tipo) && !b.paga.some((slug) => automaticas.has(slug)),
+  );
 }
 
 function ordemNoCatalogo(tipo: TipoBeneficio): number {

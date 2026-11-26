@@ -5,7 +5,14 @@
 
 import { describe, expect, it } from "vitest";
 import { MAX_GRUPOS, MAX_ITENS_POR_GRUPO, MESES_SIMULACAO_MAX } from "./config";
-import { GRUPOS_SUGERIDOS, METAS, metaPorTipo, rotuloMeta } from "./metas-catalogo";
+import {
+  GRUPOS_SUGERIDOS,
+  METAS,
+  SLUG_GRUPO_RESERVA,
+  SLUG_GRUPO_SISTEMA,
+  metaPorTipo,
+  rotuloMeta,
+} from "./metas-catalogo";
 import {
   ajustarProporcionalmente,
   organizarExcedente,
@@ -536,10 +543,20 @@ describe("catálogo de metas e grupos sugeridos", () => {
     expect(rotuloMeta({ tipo: "outro", nome: "   ", valorAlvo: 4000 })).toBe("Outro");
   });
 
-  it("existe um grupo do sistema só, e Investimento e Emergência já contam pra meta", () => {
+  it("existe um grupo do sistema só, e só o Investimento já conta pra meta", () => {
     expect(GRUPOS_SUGERIDOS.filter((g) => g.doSistema)).toHaveLength(1);
     const contam = GRUPOS_SUGERIDOS.filter((g) => g.contaParaMeta).map((g) => g.slug);
-    expect(contam).toEqual(["investimento", "emergencia"]);
+    expect(contam).toEqual(["investimento"]);
+  });
+
+  it("a Reserva é um pote sugerido logo depois do Guardar, que não conta pra meta (é pra imprevisto)", () => {
+    const slugs = GRUPOS_SUGERIDOS.map((g) => g.slug);
+    expect(slugs.slice(0, 2)).toEqual([SLUG_GRUPO_SISTEMA, SLUG_GRUPO_RESERVA]);
+    expect(SLUG_GRUPO_RESERVA).toBe("reserva");
+    expect(GRUPOS_SUGERIDOS[1]).toMatchObject({ nome: "Reserva", icone: "ShieldCheck", contaParaMeta: false });
+    expect(GRUPOS_SUGERIDOS[1].doSistema).toBeFalsy();
+    // o grupo "emergencia" de antes saiu: a reserva é ela
+    expect(slugs).not.toContain("emergencia");
   });
 
   it("nenhum slug repetido", () => {

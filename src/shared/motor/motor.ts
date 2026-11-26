@@ -6,8 +6,6 @@
 import { aplicarBeneficios } from "./beneficios";
 import { categoriaPorSlug, ICONE_PADRAO } from "./categorias";
 import {
-  FOLEGO_PISO,
-  FOLEGO_TETO,
   LIMIAR_DIVIDA_CARA,
   LIMIAR_MORADIA_PESADA,
   MAIORES_GASTOS_NO_CORTE,
@@ -42,6 +40,7 @@ import type {
   PlanoDeCorte,
   QuadroDividas,
   Reserva,
+  ReservaSugerida,
   Resumo,
   Ritmo,
 } from "./types";
@@ -53,12 +52,14 @@ import { arredondar } from "./format";
   nas calculadoras públicas.
 
   A cascata, na ordem:
-    00 fôlego mínimo → 01 dívida cara → 02 reserva → 03 dívida média → 04 metas
-  Um degrau só recebe dinheiro quando o anterior está satisfeito.
+    01 dívida cara → 03 dívida média → 04 metas
+  Um degrau só recebe dinheiro quando o anterior está satisfeito. Os degraus
+  00 (fôlego) e 02 (reserva) saíram em 26/11/2026 — os números ficaram pra não
+  mudar o que já está gravado; a reserva virou sugestão e pote opcional.
 
   As projeções ("nesse ritmo, zera em X meses") seguem o caminho da cascata,
-  não só o mês atual: se hoje o aporte vai pro fôlego, a dívida é projetada
-  com o ritmo que ela vai receber quando o fôlego fechar.
+  não só o mês atual: a meta é projetada com o ritmo que ela vai receber
+  quando as dívidas zerarem.
 */
 
 export interface OpcoesMotor {
@@ -288,30 +289,35 @@ function montarResumo(perfil: Perfil, custoFixo: number, parcelas: number, benef
   };
 }
 
-function montarFolego(custoTotal: number, guardado: number): Folego {
-  const alvo = arredondar(Math.min(FOLEGO_TETO, Math.max(FOLEGO_PISO, custoTotal)));
+/*
+  O fôlego e a reserva saíram da cascata em 26/11/2026 (decisão do dono: "não
+  faz sentido e só complica o entendimento"). As projeções continuam as mesmas
+  funções, recebendo os dois sempre PRONTOS: com `ok` e falta 0 elas pulam esses
+  passos sozinhas, e o caminho fica dívida cara → dívida média → meta. A reserva
+  vive como sugestão (`sugerirReserva`) e como um pote opcional da pessoa.
+*/
+const FOLEGO_FORA_DA_CASCATA: Folego = { alvo: 0, atual: 0, falta: 0, ok: true, mesesParaCompletar: 0 };
+
+function reservaForaDaCascata(perfil: Perfil): Reserva {
   return {
-    alvo,
-    atual: arredondar(Math.min(guardado, alvo)),
-    falta: arredondar(Math.max(0, alvo - guardado)),
-    ok: guardado >= alvo,
-    // o prazo sai da projeção do caminho (gerarPlano), que conhece o aporte e o 13º
-    mesesParaCompletar: guardado >= alvo ? 0 : null,
+    multiplicador: MULTIPLICADOR_RESERVA[perfil.tipoRenda],
+    alvo: 0,
+    atual: 0,
+    falta: 0,
+    ok: true,
+    mesesParaCompletar: 0,
   };
 }
 
-/** `guardado` aqui é o que sobra do guardado depois da parte que foi pra meta. */
-function montarReserva(perfil: Perfil, custoTotal: number, folegoAlvo: number, guardado: number): Reserva {
+/**
+ * Quanto é bom ter de reserva pra um imprevisto (3 meses dos custos com renda
+ * fixa, 6 com renda que varia) e se o guardado fora da meta já cobre. Só
+ * informa: não segura dinheiro nem atrasa a meta.
+ */
+function sugerirReserva(perfil: Perfil, custoTotal: number, foraDaMeta: number): ReservaSugerida {
   const multiplicador = MULTIPLICADOR_RESERVA[perfil.tipoRenda];
-  const alvo = arredondar(Math.max(multiplicador * custoTotal, folegoAlvo));
-  return {
-    multiplicador,
-    alvo,
-    atual: arredondar(Math.min(guardado, alvo)),
-    falta: arredondar(Math.max(0, alvo - guardado)),
-    ok: guardado >= alvo,
-    mesesParaCompletar: guardado >= alvo ? 0 : null,
-  };
+  const alvo = arredondar(multiplicador * custoTotal);
+  return { multiplicador, alvo, foraDaMeta: arredondar(foraDaMeta), coberta: foraDaMeta >= alvo };
 }
 
 function montarCorte(
@@ -689,25 +695,33 @@ function projetarCaminho(
     sobraReserva = comExtra?.sobra ?? 0;
   }
 
-  // 03 — a dívida média espera a reserva fechar
+  /*
+    03 — a dívida média espera o passo de antes fechar. Com a reserva pronta
+    (sempre, desde que ela saiu da cascata), o passo de antes são as dívidas
+    caras: a média só recebe quando elas zeram, e herda a sobra do 13º daquele
+    mês. Antes, "reserva pronta" fazia a média começar no mês 0 junto com as
+    caras e o prazo dela saía curto demais (o dinheiro ainda ia pro cartão).
+  */
+  const fimDoPassoAnterior = reserva.ok ? (temCaras ? mesesParaQuitarCaras : mesesFolego) : mesesParaCompletarReserva;
+  const sobraDoPassoAnterior = reserva.ok ? (temCaras ? sobraCaras : 0) : sobraReserva;
   let mesesParaQuitarMedias: number | null = null;
   let sobraMedias = 0;
-  if (medias.length > 0 && mesesParaCompletarReserva !== null) {
-    const inicio = mesesParaCompletarReserva;
+  if (medias.length > 0 && fimDoPassoAnterior !== null) {
+    const inicio = fimDoPassoAnterior;
     if (extra === null) {
       mesesParaQuitarMedias = simularQuitacao(medias, {
         extra: (mes) => (mes > inicio ? aporteDaqui(3) : 0),
         regimeAPartirDe: inicio + 1,
       });
     } else {
-      // no mês em que a reserva fecha, o que sobrou do 13º já vai pra dívida
+      // no mês em que o passo de antes fecha, o que sobrou do 13º já vai pra dívida
       const r = simularComSobra(medias, {
-        extra: (mes) => (mes > inicio ? aporteDaqui(3) + extra(mes) : mes === inicio ? sobraReserva : 0),
+        extra: (mes) => (mes > inicio ? aporteDaqui(3) + extra(mes) : mes === inicio ? sobraDoPassoAnterior : 0),
         regimeAPartirDe: inicio + 1,
         ciclo: 12,
       });
       mesesParaQuitarMedias = r.meses;
-      const doMes = r.meses === null ? 0 : r.meses > inicio ? extra(r.meses) : sobraReserva;
+      const doMes = r.meses === null ? 0 : r.meses > inicio ? extra(r.meses) : sobraDoPassoAnterior;
       sobraMedias = r.meses === null ? 0 : arredondar(Math.max(0, Math.min(r.sobra, doMes)));
     }
   }
@@ -820,11 +834,12 @@ export function gerarPlano(perfil: Perfil, opcoes: OpcoesMotor = {}): Plano {
   // o vale entra só até o valor dos gastos que ele paga: o resto fica no cartão
   const beneficios = aplicarBeneficios(perfil.beneficios, perfil.gastosFixos);
   const resumo = montarResumo(perfil, custoFixo, parcelas, beneficios.pagaGastos);
-  // o que já foi separado pra meta não é reserva: o mesmo real não conta duas vezes
+  // o que já foi separado pra meta começa a meta; o resto é da pessoa (e a sugestão da reserva olha pra ele)
   const guardadoNaMeta = guardadoNaMetaEfetivo(perfil);
   const guardadoLivre = arredondar(Math.max(0, perfil.guardado - guardadoNaMeta));
-  const folego = montarFolego(resumo.custoTotal, guardadoLivre);
-  const reserva = montarReserva(perfil, resumo.custoTotal, folego.alvo, guardadoLivre);
+  const folego = FOLEGO_FORA_DA_CASCATA;
+  const reserva = reservaForaDaCascata(perfil);
+  const reservaSugerida = sugerirReserva(perfil, resumo.custoTotal, guardadoLivre);
   const degrau = decidirDegrau(folego, caras, reserva, medias);
   const modoCorte = resumo.excedente <= 0;
 
@@ -871,13 +886,6 @@ export function gerarPlano(perfil: Perfil, opcoes: OpcoesMotor = {}): Plano {
     medias,
     extra,
   );
-  reserva.mesesParaCompletar = projecoes.mesesParaCompletarReserva;
-  // sem aporte e sem 13º o fôlego não fecha (null); o caminho e o cartão do topo leem daqui
-  if (!folego.ok) {
-    folego.mesesParaCompletar =
-      !modoCorte && (aporteDe(0).valor > 0 || extra !== null) ? projecoes.mesesFolego : null;
-  }
-
   const decimoTerceiro: DecimoTerceiroNoPlano | null =
     valorDecimo > 0
       ? {
@@ -935,8 +943,6 @@ export function gerarPlano(perfil: Perfil, opcoes: OpcoesMotor = {}): Plano {
     resumo,
     degrau,
     ritmo,
-    folego,
-    reserva,
     dividas,
     diagnosticoCaras,
     corte,
@@ -959,8 +965,7 @@ export function gerarPlano(perfil: Perfil, opcoes: OpcoesMotor = {}): Plano {
     piso,
     livre,
     alocacoes,
-    folego,
-    reserva,
+    reservaSugerida,
     guardadoNaMeta,
     decimoTerceiro,
     dividas,

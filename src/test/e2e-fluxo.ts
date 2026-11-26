@@ -65,7 +65,7 @@ export const PASSOS_DO_FLUXO = [
   'salário bruto, dependentes, ritmo e meta atravessam o perfil e chegam no plano',
   'plano novo não reescreve o passado: o check-in de agosto continua igual',
   'PUT /organizacao guarda a árvore de grupos, e o PUT seguinte substitui ela inteira',
-  'o que a Ana já tem guardado entra na meta, em potes: volta igual e o plano tira isso do fôlego e da reserva',
+  'o que a Ana já tem guardado entra na meta, em potes: volta igual e o plano tira isso do que fica fora da meta',
   'investimentos: a Ana registra uma ação e um CDB, com operações e cotação; vender mais do que tem é 422 e o Bruno não enxerga nada dela',
   'índices oficiais: a Ana recebe CDI, Selic e IPCA (de um Banco Central dublê), o Bruno os mesmos do cache, e sem sessão é 401',
   'job do dia 1 abre setembro e manda o e-mail com descadastro no fragmento; rodar de novo não duplica',
@@ -1154,13 +1154,14 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
     expect((await api.chamar('ana', 'get', '/organizacao', { sessao: ana.sessao, status: 200 })).body).toEqual(menor);
   });
 
-  await passo('o que a Ana já tem guardado entra na meta, em potes: volta igual e o plano tira isso do fôlego e da reserva', async () => {
+  await passo('o que a Ana já tem guardado entra na meta, em potes: volta igual e o plano tira isso do que fica fora da meta', async () => {
     /*
       Os potes (meta.guardados) moram DENTRO da meta, na coluna JSONB
       meta_guardados do perfil. O passo atravessa a malha inteira — schema do
       PATCH, entidade, mapper, presenter, GET /perfil/completo (o corpo do
       próximo PUT) e o inputSnap da versão nova — e prova que o plano da API
-      USA os potes: o mesmo real não é reserva e meta ao mesmo tempo.
+      USA os potes: o mesmo real não está na meta e fora dela ao mesmo tempo
+      (a reserva sugerida compara com o que ficou FORA da meta).
     */
     const antes = await api.chamar('ana', 'get', '/planos/atual', { sessao: ana.sessao, status: 200 });
     expect(antes.body.resultado.guardadoNaMeta).toBe(0);
@@ -1191,20 +1192,21 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
     expect(v5.headers.location).toBe('/api/v1/planos/5');
     expect(v5.body.entrada).toEqual(completo.body);
     expect(v5.body.resultado.guardadoNaMeta).toBe(noPotes);
-    // fôlego e reserva contam só o que NÃO foi pra meta
+    // a reserva sugerida (fora da cascata desde 26/11/2026) olha só o que NÃO foi pra meta
     const livre = arredondar(guardado - noPotes);
-    const { folego, reserva } = v5.body.resultado;
-    expect(folego.atual).toBe(arredondar(Math.min(livre, folego.alvo)));
-    expect(reserva.atual).toBe(arredondar(Math.min(livre, reserva.alvo)));
-    expect(reserva.falta).toBe(arredondar(Math.max(0, reserva.alvo - livre)));
+    const { reservaSugerida } = v5.body.resultado;
+    expect(reservaSugerida.foraDaMeta).toBe(livre);
+    expect(reservaSugerida.coberta).toBe(livre >= reservaSugerida.alvo);
+    expect(v5.body.resultado).not.toHaveProperty('folego');
+    expect(v5.body.resultado).not.toHaveProperty('reserva');
     // o mesmo perfil sem os potes (pela calculadora, que não grava) conta o guardado inteiro
     const semPotes = await api.chamar('anonimo', 'post', '/planos/simular', {
       corpo: { ...completo.body, meta: { tipo: 'carro', valorAlvo: 45000 } },
       status: 200,
     });
     expect(semPotes.body.resultado.guardadoNaMeta).toBe(0);
-    expect(semPotes.body.resultado.reserva.atual).toBe(arredondar(Math.min(guardado, reserva.alvo)));
-    expect(semPotes.body.resultado.reserva.atual).toBeGreaterThan(reserva.atual);
+    expect(semPotes.body.resultado.reservaSugerida.foraDaMeta).toBe(guardado);
+    expect(semPotes.body.resultado.reservaSugerida.foraDaMeta).toBeGreaterThan(reservaSugerida.foraDaMeta);
 
     // sem mudança, sem versão nova: a entrada relida (JSONB reordena as chaves dos potes) compara igual
     const mesma = await api.chamar('ana', 'post', '/planos', { sessao: ana.sessao, status: 200 });

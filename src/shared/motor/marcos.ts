@@ -10,7 +10,7 @@ import { metaComGuardadoEfetivo, saldosIniciaisDaMeta } from "./guardado-meta";
 import { gerarPlano } from "./motor";
 import { mesEmTexto, type Grupo, type ProjecaoMeta } from "./organizacao";
 import type { DividaAvaliada, Meta, Plano, TipoDivida } from "./types";
-import { arredondar, formatBRL } from "./format";
+import { arredondar } from "./format";
 
 /*
   "Seu caminho": os marcos do plano inteiro, com prazo e mês — o "por quanto
@@ -27,9 +27,9 @@ import { arredondar, formatBRL } from "./format";
 export type EstadoMarco = "feito" | "atual" | "depois";
 
 export interface Marco {
-  /** estável entre renders: "folego", "caras", "reserva", "medias", "meta"; fundidos viram "folego+reserva" */
+  /** estável entre renders: "caras", "medias", "meta"; fundidos viram "caras+meta" */
   id: string;
-  /** "Cartão quitado", "Reserva de R$ 4.800", "Viagem", "Fôlego e reserva prontos" */
+  /** "Cartão quitado", "Dívidas quitadas", "Viagem", "Viagem já garantida" */
   rotulo: string;
   /** prazo acumulado em meses; null = sem prazo nesse ritmo (ou depende de um marco sem prazo) */
   meses: number | null;
@@ -233,19 +233,15 @@ export function projetarMetaNoCaminho(
  * - No degrau 4, 0 quando o "Guardar" já conta na meta: ele já está na soma
  *   dos potes, e o mesmo real entraria duas vezes.
  * - Antes do degrau 4 o "entra na meta" do Guardar NÃO vale: o dinheiro dele
- *   está pagando dívida ou enchendo a reserva, e contá-lo na meta desde já era
+ *   está pagando dívida, e contá-lo na meta desde já era
  *   contar o mesmo real duas vezes. Ele chega na meta por aqui, no início dela.
  * - 0 em modo corte.
  */
 export function aportePrevistoNasMetas(plano: Plano, grupos: Grupo[] = []): number {
   if (plano.modoCorte) return 0;
   if (plano.degrau === 4) return grupos.some((g) => g.doSistema && g.contaParaMeta) ? 0 : plano.aporte;
-  const depois = gerarPlano({
-    ...plano.perfil,
-    dividas: plano.dividas.baratas,
-    // reserva cheia DEPOIS de tirar a parte que já está na meta
-    guardado: Math.max(plano.perfil.guardado, plano.reserva.alvo + plano.guardadoNaMeta),
-  });
+  // o plano de quando as dívidas acabarem (fôlego e reserva não são mais passos)
+  const depois = gerarPlano({ ...plano.perfil, dividas: plano.dividas.baratas });
   return depois.degrau === 4 && !depois.modoCorte ? depois.aporte : 0;
 }
 
@@ -314,10 +310,8 @@ interface MarcoBruto {
   meses: number | null;
 }
 
-/** "Fôlego e reserva prontos" é o único par que tem nome próprio. */
+/** "Cartão quitado e Viagem": os rótulos do mesmo mês, numa frase. */
 function fundirRotulos(grupo: MarcoBruto[]): string {
-  const ids = grupo.map((m) => m.id).join("+");
-  if (ids === "folego+reserva") return "Fôlego e reserva prontos";
   const [primeiro, ...resto] = grupo.map((m) => m.rotulo);
   const minusculo = (s: string, id: string) =>
     // o nome da meta é da pessoa: fica como ela escreveu
@@ -334,9 +328,9 @@ function fundirRotulos(grupo: MarcoBruto[]): string {
  * - Um prazo null vira "sem prazo nesse ritmo" (`semPrazo`), e todos os marcos
  *   seguintes ficam sem prazo — dependem dele. A exceção é a meta que os potes
  *   marcados alcançam sozinhos: eles não esperam a cascata, e ela mostra o mês.
- * - Marcos do mesmo mês se fundem ("Fôlego e reserva prontos").
- * - Com menos de 2 pendentes, o último degrau já resolvido entra como "feito"
- *   ("Fôlego pronto", "Reserva completa"), pra mostrar de onde a pessoa vem.
+ * - Marcos do mesmo mês se fundem ("Cartão quitado e Viagem").
+ * - Desde 26/11/2026 não há fôlego nem reserva no caminho (nem o "feito" que
+ *   mostrava de onde a pessoa vinha): só dívidas e a meta.
  * - Modo corte: nenhum marco — não há caminho antes de a conta fechar.
  */
 export function marcosDoPlano(plano: Plano, opcoes: OpcoesMarcos): Marco[] {
@@ -372,25 +366,16 @@ export function caminhoDoPlano(plano: Plano, opcoes: OpcoesMarcos): CaminhoDoPla
   // os potes do que já está guardado nunca passam do guardado do perfil
   const meta = metaBruta && metaComGuardadoEfetivo(metaBruta, plano.perfil.guardado);
   const grupos = opcoes.grupos ?? [];
-  const { folego, reserva, dividas, degrau } = plano;
+  const { dividas } = plano;
 
+  // o caminho é dívida cara → dívida média → meta: fôlego e reserva saíram da cascata em 26/11/2026
   const brutos: MarcoBruto[] = [];
-  if (!folego.ok) {
-    brutos.push({
-      id: "folego",
-      rotulo: "Fôlego pronto",
-      meses: folego.mesesParaCompletar,
-    });
-  }
   if (dividas.caras.length > 0) {
     brutos.push({
       id: "caras",
       rotulo: rotuloDividas(dividas.caras, "Dívidas caras quitadas"),
       meses: dividas.mesesParaQuitarCaras,
     });
-  }
-  if (!reserva.ok) {
-    brutos.push({ id: "reserva", rotulo: `Reserva de ${formatBRL(reserva.alvo)}`, meses: reserva.mesesParaCompletar });
   }
   if (dividas.medias.length > 0) {
     brutos.push({
@@ -483,14 +468,8 @@ export function caminhoDoPlano(plano: Plano, opcoes: OpcoesMarcos): CaminhoDoPla
     semPrazo,
   }));
 
-  // a meta que o já guardado paga sozinho entra como feita, antes dos passos de agora
+  // a meta que o já guardado paga sozinho entra como feita, antes dos passos de agora.
+  // Sem passo "feito" de enfeite na frente: antes era o "Fôlego pronto"/"Reserva completa"
   const lista = metaPronta ? [metaPronta, ...pendentes] : pendentes;
-  if (lista.length >= 2 || degrau === 0) return { marcos: lista, meta: metaNoCaminho };
-
-  // o último degrau já resolvido: no 1 e no 2 é o fôlego; do 3 em diante, a reserva
-  const feito: Marco =
-    degrau <= 2
-      ? { id: "folego", rotulo: "Fôlego pronto", meses: 0, mes: null, mesExtenso: null, estado: "feito", semPrazo: false }
-      : { id: "reserva", rotulo: "Reserva completa", meses: 0, mes: null, mesExtenso: null, estado: "feito", semPrazo: false };
-  return { marcos: [feito, ...lista], meta: metaNoCaminho };
+  return { marcos: lista, meta: metaNoCaminho };
 }

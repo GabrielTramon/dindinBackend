@@ -102,7 +102,16 @@ export interface GastoFixo {
   nome?: string;
   /** quanto sai por mês, em reais */
   valor: number;
+  /**
+   * Quem paga este gasto, escolhido pela pessoa: o salário ou um dos vales dela
+   * (pelo tipo). Ausente = automático: o vale paga os gastos que ele costuma
+   * pagar (VR/VA a comida, VT o transporte), como era antes de existir a escolha.
+   */
+  pagoCom?: PagoCom;
 }
+
+/** Quem paga um gasto fixo: o salário ou um vale (pelo tipo). */
+export type PagoCom = "salario" | TipoBeneficio;
 
 /**
  * As 9 respostas do onboarding.
@@ -217,6 +226,13 @@ export interface Resumo {
   taxaExcedente: number;
 }
 
+/**
+ * O fôlego e a reserva como passos da cascata. Desde 26/11/2026 (decisão do
+ * dono: "não faz sentido e só complica") eles NÃO são passos: o motor ainda usa
+ * estes formatos por dentro, sempre prontos (ok, falta 0), pra as projeções
+ * seguirem as mesmas; o plano não os expõe. A reserva virou sugestão
+ * (`ReservaSugerida`) e um pote opcional.
+ */
 export interface Folego {
   alvo: number;
   atual: number;
@@ -238,6 +254,22 @@ export interface Reserva {
   ok: boolean;
   /** meses até completar com o aporte atual; null quando o aporte está indo pra outro degrau */
   mesesParaCompletar: number | null;
+}
+
+/**
+ * A reserva de emergência como SUGESTÃO, fora da cascata: quanto é bom ter pra
+ * um imprevisto e quanto do guardado já está fora da meta. Não segura dinheiro
+ * nem atrasa a meta; a tela oferece o pote "Reserva" pra quem quiser montar.
+ */
+export interface ReservaSugerida {
+  /** meses de custo: 3 pra renda fixa (CLT), 6 pra renda que varia */
+  multiplicador: 3 | 6;
+  /** multiplicador × custo total do mês, em reais */
+  alvo: number;
+  /** o que está guardado fora da meta (o guardado menos a parte que foi pra ela) */
+  foraDaMeta: number;
+  /** o que está fora da meta já cobre a sugestão */
+  coberta: boolean;
 }
 
 export interface QuadroDividas {
@@ -338,6 +370,16 @@ export interface BeneficiosDoMes {
   pagaGastos: number;
   /** o que fica no cartão sem gasto fixo pra pagar: não vira dinheiro guardado */
   semUso: number;
+  /** quanto cada vale paga de cada gasto, na ordem em que pagou (pro "Seu vale" da tela) */
+  pagamentos: PagamentoDoVale[];
+}
+
+/** Um vale pagando (parte de) um gasto fixo. */
+export interface PagamentoDoVale {
+  /** a posição do gasto em `Perfil.gastosFixos` */
+  indice: number;
+  tipo: TipoBeneficio;
+  valor: number;
 }
 
 export interface Plano {
@@ -359,11 +401,11 @@ export interface Plano {
   /** parte do excedente que fica livre pra gastos variáveis */
   livre: number;
   alocacoes: Alocacao[];
-  folego: Folego;
-  reserva: Reserva;
+  /** a reserva de emergência como sugestão (fora da cascata): o alvo e o que está fora da meta */
+  reservaSugerida: ReservaSugerida;
   /**
    * a parte do guardado que a pessoa pôs na meta (Meta.guardados, limitada ao
-   * guardado). Fica FORA do fôlego e da reserva: 0 quando nada foi pra meta
+   * guardado): 0 quando nada foi pra meta
    */
   guardadoNaMeta: number;
   /** null quando a pessoa não usa o 13º no plano (ou é informal, ou ele dá 0) */

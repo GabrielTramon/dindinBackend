@@ -18,6 +18,10 @@ import { formatBRL } from "./format";
   já guardados pra Liberdade financeira (R$ 50.000) rendendo 1,5%, o Guardar
   em R$ 2.544 rendendo 1%. O topo mostrava "Montar seu fôlego · por 1 mês" e
   ele leu "1 mês pra R$ 50.000": o prazo da meta (8 meses) só estava no caminho.
+
+  Desde 26/11/2026 o fôlego saiu da cascata: esse perfil já está na meta
+  (degrau 4). O "passo de agora" com nome é testado com um cartão de R$ 2.000
+  na frente (COM_CARTAO), que dá o mesmo desenho: 1 mês de passo, meta em 8.
 */
 
 const HOJE = new Date(2026, 8, 28);
@@ -41,6 +45,9 @@ const PRINT: Perfil = {
   meta: META,
 };
 
+/** o mesmo print com um cartão na frente: quita em 1 mês, a meta vem depois */
+const COM_CARTAO: Perfil = { ...PRINT, dividas: [{ tipo: "rotativo", saldo: 2000 }] };
+
 const guardar = (valor: number, rendimentoMensal?: number): Grupo => ({
   id: "guardar",
   nome: "Guardar",
@@ -60,11 +67,28 @@ function cartao(perfil: Perfil, grupos: Grupo[] = []) {
 }
 
 describe("cartão 'Sua meta' — o print do dono", () => {
-  it("o passo de agora é o fôlego (1 mês), mas a meta chega em 8 meses, e o cartão diz isso", () => {
+  it("sem dívida não há passo antes: o caminho é só a meta, em 7 meses, e o cartão diz isso", () => {
     const { plano, caminho, cartao: c } = cartao(PRINT, [guardar(2544, 0.01)]);
-    expect(plano.degrau).toBe(0);
+    expect(plano.degrau).toBe(4);
+    expect(caminho.marcos.map((m) => [m.rotulo, m.meses])).toEqual([["Liberdade financeira", 7]]);
+    expect(c).toMatchObject({
+      nome: "Liberdade financeira",
+      icone: "Bird",
+      valorAlvo: 50000,
+      jaTem: 30000,
+      pct: 60,
+      estado: "prazo",
+      titulo: "Chega em 7 meses",
+      mes: "abril de 2027",
+    });
+    expect(c.como).toBe(`Começa com ${formatBRL(30000)} já guardados, rendendo, e recebe ${formatBRL(2544)} por mês.`);
+  });
+
+  it("o passo de agora é o cartão (1 mês), mas a meta chega em 8 meses, e o cartão diz isso", () => {
+    const { plano, caminho, cartao: c } = cartao(COM_CARTAO, [guardar(2544, 0.01)]);
+    expect(plano.degrau).toBe(1);
     expect(caminho.marcos.map((m) => [m.rotulo, m.meses])).toEqual([
-      ["Fôlego e reserva prontos", 1],
+      ["Cartão quitado", 1],
       ["Liberdade financeira", 8],
     ]);
     expect(c).toMatchObject({
@@ -89,17 +113,17 @@ describe("cartão 'Sua meta' — o print do dono", () => {
   */
   it("o topo dá nome ao prazo de agora e mostra o da meta, o mesmo de 'Sua meta'", () => {
     const grupos = [guardar(2544, 0.01)];
-    const { plano, caminho, cartao: c } = cartao(PRINT, grupos);
+    const { plano, caminho, cartao: c } = cartao(COM_CARTAO, grupos);
     const r = respostaDoPlano(plano, {
       projecaoMeta: caminho.meta!.projecao,
-      simulacoes: simularRitmos(PRINT),
+      simulacoes: simularRitmos(COM_CARTAO),
       grupos,
       hoje: HOJE,
     });
     if (r.modo !== "plano" || r.tempo.tipo !== "prazo") throw new Error("esperava prazo");
-    expect(r.tempo.texto).toBe("Fôlego e reserva prontos em 1 mês · até outubro de 2026");
+    expect(r.tempo.texto).toBe("Cartão quitado em 1 mês · até outubro de 2026");
     expect(r.etapas).toEqual({
-      passo: "Fôlego e reserva prontos",
+      passo: "Cartão quitado",
       meta: {
         nome: "Liberdade financeira",
         texto: "em 8 meses · até maio de 2027",
@@ -115,7 +139,7 @@ describe("cartão 'Sua meta' — o print do dono", () => {
     expect(r.depois).toBeUndefined();
   });
 
-  it("dá nome a cada passo: dívida (com gênero), reserva", () => {
+  it("dá nome a cada passo: dívida cara e média (com gênero); sem dívida, não há passo antes da meta", () => {
     const comMeta = (perfil: Perfil) => {
       const plano = gerarPlano(perfil);
       const caminho = caminhoDoPlano(plano, { hoje: HOJE });
@@ -125,12 +149,17 @@ describe("cartão 'Sua meta' — o print do dono", () => {
     const base: Perfil = { ...PRINT, guardado: 1000, aporteEscolhido: undefined, meta: { tipo: "viagem", valorAlvo: 6000 } };
     expect(comMeta({ ...base, dividas: [{ tipo: "rotativo", saldo: 2000 }] })).toBe("Cartão quitado");
     expect(comMeta({ ...base, dividas: [{ tipo: "outra", saldo: 2000, taxaAnual: 0.9 }] })).toBe("Dívida quitada");
-    expect(comMeta({ ...base, gastosFixos: [{ categoria: "mercado", valor: 2000 }] })).toBe("Reserva completa");
+    expect(comMeta({ ...base, dividas: [{ tipo: "financiamento", saldo: 8000, parcela: 300 }] })).toBe(
+      "Financiamento quitado",
+    );
+    // antes: "Reserva completa" com a reserva pela metade; hoje é a meta direto, sem etapas
+    expect(comMeta({ ...base, gastosFixos: [{ categoria: "mercado", valor: 2000 }] })).toBeUndefined();
+    expect(comMeta(base)).toBeUndefined();
   });
 
   it("sem a projeção da meta, o topo cai na frase de antes", () => {
-    const plano = gerarPlano(PRINT);
-    const r = respostaDoPlano(plano, { simulacoes: simularRitmos(PRINT), hoje: HOJE });
+    const plano = gerarPlano(COM_CARTAO);
+    const r = respostaDoPlano(plano, { simulacoes: simularRitmos(COM_CARTAO), hoje: HOJE });
     if (r.modo !== "plano") throw new Error("esperava plano");
     expect(r.etapas).toBeUndefined();
     expect(r.depois).toBe("Esse é o passo de agora. Depois, o plano segue pra Liberdade financeira.");
@@ -165,9 +194,9 @@ describe("cartão 'Sua meta' — outros estados", () => {
   });
 
   it("o Guardar rende a taxa dele quando o dinheiro chega na meta (antes do degrau 4 também)", () => {
-    // tudo guardado na meta: a reserva falta, o plano está no fôlego (degrau 0)
-    const longe: Perfil = { ...PRINT, meta: { ...META, valorAlvo: 150000 } };
-    expect(gerarPlano(longe).degrau).toBe(0);
+    // um cartão na frente: o plano está no degrau 1, e o Guardar só chega na meta quando ele zera
+    const longe: Perfil = { ...PRINT, dividas: [{ tipo: "rotativo", saldo: 5000 }], meta: { ...META, valorAlvo: 150000 } };
+    expect(gerarPlano(longe).degrau).toBe(1);
     const semTaxa = cartao(longe, [guardar(2544)]).caminho.meta!;
     const comTaxa = cartao(longe, [guardar(2544, 0.02)]).caminho.meta!;
     expect(comTaxa.projecao.meses!).toBeLessThan(semTaxa.projecao.meses!);

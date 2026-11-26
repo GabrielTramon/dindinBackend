@@ -26,10 +26,11 @@ const base: Perfil = {
   custoMoradia: 900,
   gastosFixos: [{ categoria: "mercado", valor: 600 }],
   dividas: [],
-  // fôlego fechado (alvo 1000) e reserva ainda faltando: é o estado em que as
-  // projeções dizem alguma coisa
   guardado: 1000,
 };
+
+/** o mesmo perfil com um financiamento (dívida média): é onde as projeções dizem alguma coisa sem dívida cara */
+const comMedia: Perfil = { ...base, dividas: [{ tipo: "financiamento", saldo: 5000 }] };
 
 /** excedente = 3000 − 900 − 600 = 1500 */
 const EXCEDENTE = 1500;
@@ -42,19 +43,21 @@ describe("aporteEscolhido", () => {
   });
 
   it("sem escolher, o plano é exatamente o do ritmo", () => {
-    const comRitmo = gerarPlano(base);
-    const escolhendoOMesmo = gerarPlano(base, { aporteEscolhido: comRitmo.aporte });
+    const comRitmo = gerarPlano(comMedia);
+    const escolhendoOMesmo = gerarPlano(comMedia, { aporteEscolhido: comRitmo.aporte });
     expect(escolhendoOMesmo.aporte).toBe(comRitmo.aporte);
-    expect(escolhendoOMesmo.reserva.mesesParaCompletar).toBe(comRitmo.reserva.mesesParaCompletar);
+    expect(escolhendoOMesmo.alocacoes).toEqual(comRitmo.alocacoes);
+    expect(escolhendoOMesmo.dividas.mesesParaQuitarMedias).toBe(comRitmo.dividas.mesesParaQuitarMedias);
+    expect(comRitmo.dividas.mesesParaQuitarMedias).toBe(21);
   });
 
   it("as projeções usam o valor escolhido — guardar menos demora mais", () => {
-    const menos = gerarPlano(base, { aporteEscolhido: 150 });
-    const mais = gerarPlano(base, { aporteEscolhido: 900 });
+    const menos = gerarPlano(comMedia, { aporteEscolhido: 150 });
+    const mais = gerarPlano(comMedia, { aporteEscolhido: 900 });
 
-    expect(menos.reserva.mesesParaCompletar).not.toBeNull();
-    expect(mais.reserva.mesesParaCompletar).not.toBeNull();
-    expect(menos.reserva.mesesParaCompletar!).toBeGreaterThan(mais.reserva.mesesParaCompletar!);
+    expect(menos.dividas.mesesParaQuitarMedias).not.toBeNull();
+    expect(mais.dividas.mesesParaQuitarMedias).not.toBeNull();
+    expect(menos.dividas.mesesParaQuitarMedias!).toBeGreaterThan(mais.dividas.mesesParaQuitarMedias!);
   });
 
   it("vale também pro prazo da dívida cara", () => {
@@ -155,9 +158,9 @@ describe("aporteEscolhido 0", () => {
     for (const t of plano.proximosPassos) expect(t).not.toContain("crescem mais rápido");
   });
 
-  it("vale também com o fôlego ainda por montar: com nada guardado, nada espera por ele", () => {
+  it("vale também com nada guardado: não há fôlego pra esperar", () => {
     const plano = gerarPlano({ ...base, guardado: 0, dividas: [emprestimo] }, { aporteEscolhido: 0 });
-    expect(plano.folego.ok).toBe(false);
+    expect(plano.degrau).toBe(1);
     expect(plano.dividas.mesesParaQuitarCaras).toBe(simularQuitacao(plano.dividas.caras, 0));
   });
 
@@ -174,13 +177,13 @@ describe("aporteEscolhido 0", () => {
     expect(aviso).toContain("que separa uma parte do que sobra");
   });
 
-  it("sem dívida, a reserva diz que nada está sendo guardado — não que espera 'as prioridades de cima'", () => {
+  it("sem dívida, o plano já está na meta: nenhum passo fala de reserva nem de 'prioridades de cima'", () => {
     const plano = gerarPlano(base, { aporteEscolhido: 0 });
-    expect(plano.degrau).toBe(2);
-    expect(plano.reserva.mesesParaCompletar).toBeNull();
-    const passo = plano.proximosPassos.find((t) => t.includes("reserva"))!;
-    expect(passo).toContain("Com nada sendo guardado por mês");
-    expect(passo).not.toContain("prioridades de cima");
+    expect(plano.degrau).toBe(4);
+    for (const t of plano.proximosPassos) {
+      expect(t).not.toMatch(/reserva|fôlego/i);
+      expect(t).not.toContain("prioridades de cima");
+    }
   });
 
   it("o primeiro passo não manda 'separar R$ 0': diz que nada é separado, sem afirmar o valor livre (os potes mudam ele)", () => {
@@ -192,7 +195,7 @@ describe("aporteEscolhido 0", () => {
 });
 
 describe("com o Guardar editado, a busca de ritmo compara valores reais", () => {
-  /** medido: no leve essa dívida nunca zera; no equilibrado zera em 3 anos */
+  /** medido: no leve (R$ 402) essa dívida nunca zera; no equilibrado (R$ 805) zera em 2 anos e 8 meses */
   const apertado: Perfil = {
     rendaMensal: 3194.76,
     tipoRenda: "clt",
@@ -200,7 +203,7 @@ describe("com o Guardar editado, a busca de ritmo compara valores reais", () => 
     moradia: "pais",
     custoMoradia: 0,
     gastosFixos: [{ categoria: "mercado", valor: 1181.38 }],
-    dividas: [{ tipo: "emprestimo", saldo: 21901.62, taxaAnual: 0.9 }],
+    dividas: [{ tipo: "emprestimo", saldo: 12000, taxaAnual: 0.9 }],
     guardado: 1000,
   };
 

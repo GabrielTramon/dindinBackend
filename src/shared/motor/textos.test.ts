@@ -9,14 +9,15 @@ import { MESES_SIMULACAO_MAX } from "./config";
 import { gerarPlano } from "./motor";
 import { RITMOS } from "./schema";
 import { NOME_DIVIDA, ROTULO_DEGRAU, ROTULO_DIVIDA, ROTULO_RITMO, textos } from "./textos";
-import type { Degrau, Perfil, Plano } from "./types";
+import type { Perfil, Plano } from "./types";
 /** Açúcar dos testes: um gasto fixo único, pra cenários que só olham o total. */
 const gastos = (valor: number) => (valor > 0 ? [{ categoria: "mercado", valor }] : []);
 
 
 /*
   Tudo que o plano diz em palavras. Dois limites do produto:
-    - a decisão de cada degrau usa a palavra certa (fôlego / quitar / reserva / antecipar / meta);
+    - a decisão de cada degrau usa a palavra certa (quitar / antecipar / meta) — o
+      fôlego e a reserva saíram da cascata em 26/11/2026 e não viram passo;
     - nenhuma frase cita banco, corretora, emissor ou produto. Só classe de ativo.
 */
 
@@ -32,14 +33,12 @@ const base: Perfil = {
 };
 const perfil = (over: Partial<Perfil> = {}): Perfil => ({ ...base, ...over });
 
-/** um perfil por degrau, mais dois de corte */
-const porDegrau: Record<Degrau, Perfil> = {
-  0: perfil(),
+/** um perfil por degrau da cascata (1, 3 e 4), mais dois de corte */
+const porDegrau = {
   1: perfil({ dividas: [{ tipo: "rotativo", saldo: 2000 }], guardado: 1000 }),
-  2: perfil({ guardado: 1000 }),
   3: perfil({ dividas: [{ tipo: "financiamento", saldo: 15000, parcela: 500 }], guardado: 10000 }),
   4: perfil({ guardado: 10000 }),
-};
+} satisfies Record<1 | 3 | 4, Perfil>;
 const corte = {
   simples: perfil({ rendaMensal: 1500, gastosFixos: gastos(1700) }),
   completo: perfil({
@@ -54,6 +53,9 @@ const corte = {
   }),
 };
 const extras = [
+  // eram os degraus 0 (nada guardado) e 2 (reserva pela metade): hoje caem no 4
+  perfil(),
+  perfil({ guardado: 1000 }),
   perfil({ rendaMensal: 1600, gastosFixos: gastos(0) }),
   perfil({ rendaMensal: 2000, dividas: [{ tipo: "rotativo", saldo: 30000 }], guardado: 1000 }),
   perfil({
@@ -88,9 +90,7 @@ function frases(p: Plano): string[] {
 
 describe("decisão por degrau", () => {
   it.each([
-    [0, "fôlego"],
     [1, "quitar"],
-    [2, "reserva"],
     [3, "antecipar"],
     [4, "meta"],
   ] as const)("degrau %i → título contém '%s'", (degrau, palavra) => {
@@ -108,12 +108,21 @@ describe("decisão por degrau", () => {
     expect(p.decisao.texto).toContain("ao ano");
   });
 
-  it("degrau 2 explica o multiplicador pelo tipo de renda", () => {
-    expect(gerarPlano(porDegrau[2]).decisao.texto).toContain("renda é fixa");
-    expect(gerarPlano(porDegrau[2]).decisao.texto).toContain("3 meses");
-    const pj = gerarPlano(perfil({ tipoRenda: "pj", guardado: 1000 }));
-    expect(pj.decisao.texto).toContain("renda é variável");
-    expect(pj.decisao.texto).toContain("6 meses");
+  it("degrau 3 e 4 não pressupõem uma reserva completa", () => {
+    expect(gerarPlano(porDegrau[3]).decisao.texto).toContain(
+      "Sem dívida cara na frente, cada parcela antecipada é ganho garantido.",
+    );
+    expect(gerarPlano(porDegrau[4]).decisao.texto).toMatch(
+      /^Sem dívida pela frente, todo real que sobra pode trabalhar pra algo seu. /,
+    );
+  });
+
+  it("sem nada guardado e sem dívida, a decisão já é a meta: nada de fôlego ou reserva antes", () => {
+    for (const tipoRenda of ["clt", "pj", "informal"] as const) {
+      const p = gerarPlano(perfil({ tipoRenda, guardado: 0 }));
+      expect(p.degrau).toBe(4);
+      expect(p.decisao.titulo).toBe("Você já pode definir uma meta.");
+    }
   });
 
   it("modo corte tem título de corte e não fala em aporte", () => {
@@ -159,7 +168,7 @@ describe("proximosPassos", () => {
   });
 
   it("fora do modo corte, o primeiro passo separa aporte e livre", () => {
-    for (const degrau of [0, 1, 2, 3, 4] as const) {
+    for (const degrau of [1, 3, 4] as const) {
       const p = gerarPlano(porDegrau[degrau]);
       expect(p.proximosPassos[0]).toContain("Separe");
       expect(p.proximosPassos[0]).toContain("sem culpa");
@@ -189,9 +198,12 @@ describe("proximosPassos", () => {
     expect(c.metaTexto).toMatch(/^Meta do mês/);
   });
 
-  it("degrau 0 orienta a conta separada do fôlego", () => {
-    expect(gerarPlano(porDegrau[0]).proximosPassos.some((t) => t.includes("conta separada"))).toBe(true);
-    expect(gerarPlano(porDegrau[2]).proximosPassos.some((t) => t.includes("conta separada"))).toBe(false);
+  it("nenhum passo manda montar fôlego ou completar reserva: os dois saíram da cascata", () => {
+    for (const perfilCenario of todos) {
+      for (const frase of frases(gerarPlano(perfilCenario))) {
+        expect(frase, frase).not.toMatch(/fôlego|reserva|conta separada/i);
+      }
+    }
   });
 
   it("degrau 1 diz em quantos meses as caras zeram, ou manda renegociar", () => {
@@ -208,11 +220,11 @@ describe("proximosPassos", () => {
     o equilibrado resolve é mentir pra quem está no aperto.
   */
   describe("dívida cara sem prazo", () => {
-    /** medido: no leve essa dívida nunca zera; no equilibrado zera em 3 anos */
+    /** medido: no leve (R$ 402) essa dívida nunca zera; no equilibrado (R$ 805) zera em 2 anos e 8 meses */
     const apertado = perfil({
       rendaMensal: 3194.76,
       gastosFixos: gastos(1181.38),
-      dividas: [{ tipo: "emprestimo", saldo: 21901.62, taxaAnual: 0.9 }],
+      dividas: [{ tipo: "emprestimo", saldo: 12000, taxaAnual: 0.9 }],
       guardado: 1000,
     });
 
@@ -228,7 +240,7 @@ describe("proximosPassos", () => {
       expect(aviso).toContain(formatMeses(equilibrado.dividas.mesesParaQuitarCaras!));
       expect(aviso).toContain(NOME_DIVIDA.emprestimo);
       expect(aviso).toBe(
-        "Neste ritmo, os juros crescem mais rápido do que você paga. No ritmo equilibrado — que guarda uma fatia maior do que sobra — o empréstimo zera em 3 anos.",
+        "Neste ritmo, os juros crescem mais rápido do que você paga. No ritmo equilibrado — que guarda uma fatia maior do que sobra — o empréstimo zera em 2 anos e 8 meses.",
       );
       for (const t of leve.proximosPassos) {
         expect(t).not.toContain("único caminho");
@@ -267,8 +279,6 @@ describe("proximosPassos", () => {
         resumo: p.resumo,
         degrau: p.degrau,
         ritmo: p.ritmo,
-        folego: p.folego,
-        reserva: p.reserva,
         dividas: p.dividas,
         diagnosticoCaras: { ...p.diagnosticoCaras!, motivo: "horizonte" },
         corte: p.corte,

@@ -23,8 +23,10 @@ import type { Perfil } from "./types";
 /*
   O divisor em porcentagem. Os números conferidos aqui saem do motor de verdade:
   - perfil A (renda 2.800, contas 1.600, rotativo 1.500, guardado 1.000):
-    equilibrado 840 com teto 920 → acelerado 77%, piso livre R$ 280 (23%);
-  - perfil do print (renda 1.500, contas 177): piso livre R$ 150 = 11%.
+    com dívida cara, 20% · 40% · 60% da sobra de 1.200 (240 · 480 · 720);
+    com a moradia em 1.300 (sobra 600), o acelerado é segurado pelo piso em
+    320 (53%), deixando os R$ 280 (10% da renda) livres;
+  - perfil do print (renda 1.500, contas 177): 10% · 20% · 30%; piso livre R$ 150 = 11%.
 */
 
 const PERFIL_A: Perfil = {
@@ -149,27 +151,34 @@ describe("passoPct", () => {
 });
 
 describe("simularRitmos", () => {
-  it("perfil A: 50% · 70% · 77% (o acelerado é segurado pelo piso)", () => {
+  it("perfil A (com dívida cara): 20% · 40% · 60%, o dobro de sem dívida", () => {
     const sims = simularRitmos(PERFIL_A);
     expect(sims.map((s) => s.ritmo)).toEqual(["leve", "equilibrado", "acelerado"]);
-    expect(sims.map((s) => s.plano.aporte)).toEqual([600, 840, 920]);
-    expect(sims.map((s) => s.pct)).toEqual([50, 70, 77]);
-    expect(sims[2].plano.piso.mordeu).toBe(true);
+    expect(sims.map((s) => s.plano.aporte)).toEqual([240, 480, 720]);
+    expect(sims.map((s) => s.pct)).toEqual([20, 40, 60]);
+    expect(sims.some((s) => s.plano.piso.mordeu)).toBe(false);
   });
 
-  it("perfil do print: 35% · 50% · 70%", () => {
-    expect(simularRitmos(PERFIL_PRINT).map((s) => s.pct)).toEqual([35, 50, 70]);
+  it("perfil A com a moradia em 1.300: 20% · 40% · 53% (o acelerado é segurado pelo piso)", () => {
+    const sims = simularRitmos({ ...PERFIL_A, custoMoradia: 1300 });
+    expect(sims.map((s) => s.plano.aporte)).toEqual([120, 240, 320]);
+    expect(sims.map((s) => s.pct)).toEqual([20, 40, 53]);
+    expect(sims[2].plano.piso).toEqual({ sugerido: 360, teto: 320, mordeu: true });
+  });
+
+  it("perfil do print (sem dívida): 10% · 20% · 30%", () => {
+    expect(simularRitmos(PERFIL_PRINT).map((s) => s.pct)).toEqual([10, 20, 30]);
   });
 
   it("com aporteEscolhido no perfil, os três ritmos continuam diferentes", () => {
     const sims = simularRitmos({ ...PERFIL_A, aporteEscolhido: 1000 });
-    expect(sims.map((s) => s.plano.aporte)).toEqual([600, 840, 920]);
+    expect(sims.map((s) => s.plano.aporte)).toEqual([240, 480, 720]);
     for (const s of sims) expect("aporteEscolhido" in s.plano.perfil).toBe(false);
   });
 
   it("ignora também o aporteEscolhido das opções", () => {
     const sims = simularRitmos(PERFIL_A, { aporteEscolhido: 1000 });
-    expect(sims.map((s) => s.plano.aporte)).toEqual([600, 840, 920]);
+    expect(sims.map((s) => s.plano.aporte)).toEqual([240, 480, 720]);
   });
 
   it("modo corte: % zero em todos", () => {

@@ -58,7 +58,7 @@ const PERFIL_PRINT: Perfil = {
   guardado: 500,
 };
 
-/** renda 2.000, contas 1.000, rotativo de 5.000: só o acelerado vence os juros */
+/** renda 2.000, contas 1.000, rotativo de 3.500: só o acelerado (R$ 600) vence os juros (~R$ 522) */
 const SO_ACELERADO: Perfil = {
   rendaMensal: 2000,
   tipoRenda: "clt",
@@ -66,7 +66,7 @@ const SO_ACELERADO: Perfil = {
   moradia: "aluguel",
   custoMoradia: 1000,
   gastosFixos: [],
-  dividas: [{ tipo: "rotativo", saldo: 5000 }],
+  dividas: [{ tipo: "rotativo", saldo: 3500 }],
   guardado: 1000,
 };
 
@@ -88,46 +88,56 @@ function deCorte(perfil: Perfil): RespostaCorte {
 }
 
 describe("respostaDoPlano — perfil A", () => {
-  it("equilibrado: quitar o cartão, R$ 840 (70%) por 3 meses", () => {
+  it("equilibrado: quitar o cartão, R$ 480 (40%) por 5 meses", () => {
     const r = doPlano(PERFIL_A);
     expect(r.eyebrow).toBe("Seu plano · setembro de 2026");
     expect(r.objetivo).toBe("Quitar o cartão");
-    expect(r.valorMes).toBe(840);
-    expect(r.pct).toBe(70);
-    expect(r.pctTexto).toBe("70% do que sobra");
+    expect(r.valorMes).toBe(480);
+    expect(r.pct).toBe(40);
+    expect(r.pctTexto).toBe("40% do que sobra");
     expect(r.tempo).toEqual({
       tipo: "prazo",
-      meses: 3,
-      mes: "dezembro de 2026",
-      texto: "por 3 meses · até dezembro de 2026",
-      rotuloSr: "Até o cartão zerar: 3 meses, até dezembro de 2026",
+      meses: 5,
+      mes: "fevereiro de 2027",
+      texto: "por 5 meses · até fevereiro de 2027",
+      rotuloSr: "Até o cartão zerar: 5 meses, até fevereiro de 2027",
     });
-    expect(r.livre).toBe(360);
-    expect(r.fecho).toBe(`Os outros ${formatBRL(360)} são seus, sem culpa.`);
+    expect(r.livre).toBe(720);
+    expect(r.fecho).toBe(`Os outros ${formatBRL(720)} são seus, sem culpa.`);
     expect(r.esteMes).toBe("cartão");
     expect(r.acaoSugerida).toBeUndefined();
   });
 
-  it("ritmo: Leve 50% · Equilibrado 70% · Acelerado 77%, com o equilibrado marcado", () => {
+  it("ritmo: Leve 20% · Equilibrado 40% · Acelerado 60%, com o equilibrado marcado", () => {
     const r = doPlano(PERFIL_A);
     expect(r.segmentos.map((s) => [s.nome, s.pct, s.valor])).toEqual([
-      ["Leve", 50, 600],
-      ["Equilibrado", 70, 840],
-      ["Acelerado", 77, 920],
+      ["Leve", 20, 240],
+      ["Equilibrado", 40, 480],
+      ["Acelerado", 60, 720],
     ]);
-    expect(r.segmentos[1].descricaoSr).toBe(`${formatBRL(840)} por mês; o cartão zera em 3 meses`);
-    expect(r.segmentos[0].descricaoSr).toBe(`${formatBRL(600)} por mês; o cartão zera em 4 meses`);
+    expect(r.segmentos[1].descricaoSr).toBe(`${formatBRL(480)} por mês; o cartão zera em 5 meses`);
+    expect(r.segmentos[0].descricaoSr).toBe(`${formatBRL(240)} por mês; o cartão zera em ${formatMeses(20)}`);
     expect(r.ritmoMarcado).toBe("equilibrado");
     expect(r.linhaRitmo).toBeUndefined();
-    expect(r.anuncio).toBe(`Equilibrado: separe ${formatBRL(840)} por mês, 70% do que sobra. O cartão zera em 3 meses.`);
+    expect(r.anuncio).toBe(`Equilibrado: separe ${formatBRL(480)} por mês, 40% do que sobra. O cartão zera em 5 meses.`);
   });
 
-  it("acelerado segurado pelo piso: a linha explica o 77% e diz que à mão dá pra ir além", () => {
+  it("acelerado sem aperto: nada de linha do piso", () => {
     const r = doPlano({ ...PERFIL_A, ritmo: "acelerado" });
-    expect(r.valorMes).toBe(920);
+    expect(r.valorMes).toBe(720);
     expect(r.ritmoMarcado).toBe("acelerado");
+    expect(r.linhaRitmo).toBeUndefined();
+  });
+
+  it("acelerado segurado pelo piso: a linha explica o 53% e diz que à mão dá pra ir além", () => {
+    // moradia 1.300: sobram 600, o acelerado pediria 60% (360), mas só cabe 600 − 280 (10% da renda) = 320
+    const r = doPlano({ ...PERFIL_A, custoMoradia: 1300, ritmo: "acelerado" });
+    expect(r.valorMes).toBe(320);
+    expect(r.pct).toBe(53);
+    expect(r.ritmoMarcado).toBe("acelerado");
+    expect(r.segmentos.map((s) => s.pct)).toEqual([20, 40, 53]);
     expect(r.linhaRitmo).toBe(
-      `O Acelerado sugere até 77% pra deixar ${formatBRL(280)} livres. Quer guardar mais? Suba a % do Guardar.`,
+      `O Acelerado sugere até 53% pra deixar ${formatBRL(280)} livres. Quer guardar mais? Suba a % do Guardar.`,
     );
   });
 
@@ -137,12 +147,12 @@ describe("respostaDoPlano — perfil A", () => {
   });
 
   it("personalizado: nenhum ritmo marcado e a % escolhida à mão", () => {
-    const r = doPlano({ ...PERFIL_A, aporteEscolhido: 720 });
+    const r = doPlano({ ...PERFIL_A, aporteEscolhido: 600 });
     expect(r.ritmoMarcado).toBeNull();
-    expect(r.pct).toBe(60);
-    expect(r.linhaRitmo).toBe("Você escolheu 60% à mão. Toque num ritmo pra voltar ao sugerido.");
+    expect(r.pct).toBe(50);
+    expect(r.linhaRitmo).toBe("Você escolheu 50% à mão. Toque num ritmo pra voltar ao sugerido.");
     // as % dos ritmos continuam as deles, sem a escolha manual
-    expect(r.segmentos.map((s) => s.pct)).toEqual([50, 70, 77]);
+    expect(r.segmentos.map((s) => s.pct)).toEqual([20, 40, 60]);
   });
 
   it("Guardar em 0%: parado", () => {
@@ -157,23 +167,26 @@ describe("respostaDoPlano — perfil A", () => {
 });
 
 describe("respostaDoPlano — perfil do print", () => {
-  it("reserva: R$ 661 (50%) e R$ 662 livres, fechando R$ 1.323", () => {
+  it("sem dívida e sem meta: R$ 264 (20%) e R$ 1.059 livres, fechando R$ 1.323", () => {
     const r = doPlano(PERFIL_PRINT);
-    expect(r.objetivo).toBe("Completar sua reserva");
+    expect(r.objetivo).toBe("Guardar pro que você quiser");
+    expect(r.valorMes).toBe(264);
+    expect(r.livre).toBe(1059);
     expect(r.valorMes + r.livre).toBe(1323);
-    expect(r.pct).toBe(50);
-    expect(r.tempo).toMatchObject({ tipo: "prazo", meses: 1, mes: "outubro de 2026" });
-    expect(r.segmentos.map((s) => s.pct)).toEqual([35, 50, 70]);
-    expect(r.esteMes).toBe("reserva e metas");
+    expect(r.pct).toBe(20);
+    expect(r.tempo).toMatchObject({ tipo: "ano", valor: 264 * 12 });
+    expect(r.segmentos.map((s) => s.pct)).toEqual([10, 20, 30]);
+    expect(r.esteMes).toBe("metas");
   });
 
-  it("degrau 0: montar seu fôlego, com o rótulo do fôlego e da reserva juntos", () => {
-    const r = doPlano({ ...PERFIL_PRINT, guardado: 0 });
-    expect(r.objetivo).toBe("Montar seu fôlego");
-    expect(r.tempo).toMatchObject({ tipo: "prazo", meses: 1 });
-    if (r.tempo.tipo !== "prazo") throw new Error("sem prazo");
-    expect(r.tempo.rotuloSr).toBe("Até o fôlego e a reserva ficarem prontos: 1 mês, até outubro de 2026");
-    expect(r.esteMes).toBe("fôlego, reserva e metas");
+  it("nada guardado: o mesmo plano, sem fôlego nem reserva na frente", () => {
+    const zerado = doPlano({ ...PERFIL_PRINT, guardado: 0 });
+    const comGuardado = doPlano(PERFIL_PRINT);
+    expect(zerado.objetivo).toBe(comGuardado.objetivo);
+    expect(zerado.valorMes).toBe(comGuardado.valorMes);
+    expect(zerado.tempo).toEqual(comGuardado.tempo);
+    expect(zerado.esteMes).toBe("metas");
+    expect(JSON.stringify(zerado)).not.toMatch(/fôlego|reserva/i);
   });
 
   it("o que fica livre e o que se guarda sempre fecham a sobra, mesmo com o Guardar editado", () => {
@@ -186,27 +199,21 @@ describe("respostaDoPlano — perfil do print", () => {
     expect(r.fecho).toBe("Tudo o que sobra vai pros seus potes este mês.");
   });
 
-  it("o valor total a alcançar antes da meta: fôlego ou reserva, com o que falta", () => {
-    const plano = gerarPlano(PERFIL_PRINT);
-    const r = doPlano(PERFIL_PRINT);
-    const esperado = plano.degrau === 0 ? plano.folego : plano.reserva;
-    expect(r.alvo?.rotulo).toBe(plano.degrau === 0 ? "Fôlego" : "Reserva");
-    expect(r.alvo?.valor).toBe(esperado.alvo);
-    if (esperado.falta > 0 && esperado.falta < esperado.alvo) {
-      expect(r.alvo?.detalhe).toBe(`faltam ${formatBRL(esperado.falta)}`);
-    }
+  it("sem dívida e sem meta não há valor total pra mostrar (nem de fôlego, nem de reserva)", () => {
+    expect(doPlano(PERFIL_PRINT).alvo).toBeUndefined();
+    expect(doPlano({ ...PERFIL_PRINT, guardado: 0 }).alvo).toBeUndefined();
   });
 });
 
 describe("respostaDoPlano — degrau 4", () => {
   const RESOLVIDO: Perfil = { ...PERFIL_A, dividas: [], guardado: 10000 };
 
-  it("com meta: juntar pra Viagem em 17 meses (fevereiro de 2028)", () => {
+  it("com meta: juntar pra Viagem em 25 meses (outubro de 2028)", () => {
     const r = doPlano(RESOLVIDO);
     expect(r.objetivo).toBe("Juntar pra Viagem");
-    expect(r.valorMes).toBe(360);
-    expect(r.tempo).toMatchObject({ tipo: "prazo", meses: 17, mes: "fevereiro de 2028" });
-    expect(r.fecho).toBe(`Os outros ${formatBRL(840)} são seus, sem culpa.`);
+    expect(r.valorMes).toBe(240);
+    expect(r.tempo).toMatchObject({ tipo: "prazo", meses: 25, mes: "outubro de 2028" });
+    expect(r.fecho).toBe(`Os outros ${formatBRL(960)} são seus, sem culpa.`);
   });
 
   it("o valor total a alcançar é o da meta", () => {
@@ -233,7 +240,7 @@ describe("respostaDoPlano — degrau 4", () => {
       itens: [],
     };
     const projecaoMeta = projetarMeta({ tipo: "viagem", valorAlvo: 6000 }, [guardar], 0, HOJE);
-    expect(projecaoMeta.semRendimento).toBe(17);
+    expect(projecaoMeta.semRendimento).toBe(25);
     const r = respostaDoPlano(plano, {
       projecaoMeta,
       simulacoes: simularRitmos(RESOLVIDO),
@@ -241,8 +248,8 @@ describe("respostaDoPlano — degrau 4", () => {
       hoje: HOJE,
     });
     if (r.modo !== "plano" || r.tempo.tipo !== "prazo") throw new Error("esperava prazo");
-    expect(r.tempo.meses).toBeLessThan(17);
-    expect(r.rendimentoAdianta).toBe(17 - r.tempo.meses);
+    expect(r.tempo.meses).toBeLessThan(25);
+    expect(r.rendimentoAdianta).toBe(25 - r.tempo.meses);
     // os ritmos projetam com o mesmo rendimento do Guardar
     expect(r.segmentos.find((s) => s.ritmo === "equilibrado")?.descricaoSr).toContain(`em ${formatMeses(r.tempo.meses)}`);
   });
@@ -260,19 +267,20 @@ describe("respostaDoPlano — degrau 4", () => {
       HOJE,
     );
     const r = respostaDoPlano(plano, { projecaoMeta, simulacoes: simularRitmos(RESOLVIDO), hoje: HOJE });
-    expect(r.modo === "plano" && r.tempo).toMatchObject({ tipo: "prazo", meses: 10 });
+    // 240 do plano + 240 do pote = 480 por mês: 6.000 / 480 → 13 meses
+    expect(r.modo === "plano" && r.tempo).toMatchObject({ tipo: "prazo", meses: 13 });
   });
 
-  it("sem meta: em 1 ano, R$ 4.320 guardados", () => {
+  it("sem meta: em 1 ano, R$ 2.880 guardados", () => {
     const semMeta = { ...RESOLVIDO };
     delete semMeta.meta;
     const r = doPlano(semMeta);
     expect(r.objetivo).toBe("Guardar pro que você quiser");
     expect(r.tempo).toEqual({
       tipo: "ano",
-      valor: 4320,
-      texto: `em 1 ano, ${formatBRL(4320)} guardados`,
-      rotuloSr: `Em 1 ano: ${formatBRL(4320)} guardados pro que você quiser`,
+      valor: 2880,
+      texto: `em 1 ano, ${formatBRL(2880)} guardados`,
+      rotuloSr: `Em 1 ano: ${formatBRL(2880)} guardados pro que você quiser`,
     });
   });
 
@@ -281,7 +289,7 @@ describe("respostaDoPlano — degrau 4", () => {
     expect(r.tempo).toMatchObject({
       tipo: "sem-prazo",
       texto: "Não fecha nesse ritmo",
-      frase: `Com ${formatBRL(360)} por mês, a meta Casa não fecha nem em 50 anos. Guarde uma fatia maior ou reveja o valor dela.`,
+      frase: `Com ${formatBRL(240)} por mês, a meta Casa não fecha nem em 50 anos. Guarde uma fatia maior ou reveja o valor dela.`,
     });
   });
 });

@@ -6,8 +6,6 @@
 import { describe, expect, it } from "vitest";
 import { arredondar, formatBRL } from "./format";
 import {
-  FOLEGO_PISO,
-  FOLEGO_TETO,
   MARGEM_MINIMA_CORTE,
   MULTIPLICADOR_RESERVA,
   PROPORCAO_APORTE,
@@ -24,8 +22,10 @@ const gastos = (valor: number) => (valor > 0 ? [{ categoria: "mercado", valor }]
   A cascata, cenário a cenário, na pele da persona (18–30, começando a trabalhar).
   Cada teste afirma degrau, aporte, livre, alocações (destino E valor) e a
   palavra-chave da decisão. Regra protegida:
-    00 fôlego → 01 dívida cara → 02 reserva → 03 dívida média → 04 metas
+    01 dívida cara → 03 dívida média → 04 metas
   Um degrau só recebe quando o anterior está satisfeito. Excedente ≤ 0 = corte.
+  O fôlego (00) e a reserva (02) saíram da cascata em 26/11/2026: nenhum plano
+  para neles, e a reserva vira só sugestão (Plano.reservaSugerida).
 */
 
 const base: Perfil = {
@@ -44,15 +44,13 @@ const perfil = (over: Partial<Perfil> = {}): Perfil => ({ ...base, ...over });
 const somaAlocacoes = (p: Plano) => p.alocacoes.reduce((acc, a) => acc + a.valor, 0);
 const destinos = (p: Plano) => p.alocacoes.map((a) => a.destino);
 
-/** o primeiro degrau insatisfeito é quem recebe primeiro */
-const DESTINO_DO_DEGRAU: Record<Degrau, Destino> = {
-  0: "folego",
+/** o primeiro degrau insatisfeito é quem recebe primeiro (0 e 2 saíram da cascata: nunca acontecem) */
+const DESTINO_DO_DEGRAU: Partial<Record<Degrau, Destino>> = {
   1: "divida_cara",
-  2: "reserva",
   3: "divida_media",
   4: "metas",
 };
-const ORDEM_CASCATA: Destino[] = ["folego", "divida_cara", "reserva", "divida_media", "metas"];
+const ORDEM_CASCATA: Destino[] = ["divida_cara", "divida_media", "metas"];
 
 /**
  * O aporte esperado, recalculado à mão a partir da especificação: o ritmo pede
@@ -77,6 +75,8 @@ const emReais = (v: number) => Math.floor(arredondar(v) + 1e-6);
 function esperarInvariantes(p: Plano) {
   expect(p.modoCorte).toBe(false);
   expect(p.corte).toBeNull();
+  // só os degraus da cascata de hoje
+  expect([1, 3, 4]).toContain(p.degrau);
   // aporte é o excedente × proporção (com piso), em reais inteiros arredondados pra baixo
   expect(Number.isInteger(p.aporte)).toBe(true);
   expect(p.aporte).toBe(emReais(aporteEsperado(p)));
@@ -102,21 +102,21 @@ function esperarInvariantes(p: Plano) {
 }
 
 describe("cascata — cenários da persona", () => {
-  it("salário mínimo morando com os pais, sem dívida, sem reserva → degrau 0, tudo pro fôlego", () => {
+  it("salário mínimo morando com os pais, sem dívida, sem nada guardado → degrau 4, sem fôlego na frente", () => {
     const p = gerarPlano(perfil({ rendaMensal: 1600, gastosFixos: gastos(600) }));
     expect(p.resumo.custoTotal).toBe(600);
     expect(p.resumo.excedente).toBe(1000);
-    expect(p.degrau).toBe(0);
-    expect(p.folego).toMatchObject({ alvo: 600, atual: 0, falta: 600, ok: false });
-    expect(p.aporte).toBe(600);
-    expect(p.livre).toBe(400);
-    expect(p.alocacoes).toHaveLength(1);
-    expect(p.alocacoes[0]).toMatchObject({ destino: "folego", valor: 600 });
-    expect(p.decisao.titulo.toLowerCase()).toContain("fôlego");
+    expect(p.degrau).toBe(4);
+    expect(p.aporte).toBe(200);
+    expect(p.livre).toBe(800);
+    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "metas", valor: 200 })]);
+    expect(p.decisao.titulo.toLowerCase()).toContain("meta");
+    // a reserva fica como sugestão: 3 meses do custo, nada guardado fora da meta
+    expect(p.reservaSugerida).toEqual({ multiplicador: 3, alvo: 1800, foraDaMeta: 0, coberta: false });
     esperarInvariantes(p);
   });
 
-  it("rotativo alto com fôlego ok → degrau 1, 100% do aporte pra dívida", () => {
+  it("rotativo alto → degrau 1, 100% do aporte pra dívida", () => {
     const p = gerarPlano(
       perfil({
         rendaMensal: 3000,
@@ -128,22 +128,21 @@ describe("cascata — cenários da persona", () => {
       }),
     );
     expect(p.resumo.excedente).toBe(1200);
-    expect(p.folego.alvo).toBe(FOLEGO_TETO);
-    expect(p.folego.ok).toBe(true);
-    expect(p.reserva.ok).toBe(false);
     expect(p.degrau).toBe(1);
-    expect(p.aporte).toBe(840);
-    expect(p.livre).toBe(360);
-    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "divida_cara", valor: 840 })]);
+    // com dívida cara o equilibrado guarda 40% do que sobra
+    expect(p.aporte).toBe(480);
+    expect(p.livre).toBe(720);
+    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "divida_cara", valor: 480 })]);
     expect(p.decisao.titulo.toLowerCase()).toContain("quitar");
     expect(p.decisao.titulo).toContain("rotativo");
-    // o aporte inteiro foi pra dívida: a reserva só começa depois que ela zerar
-    expect(p.dividas.mesesParaQuitarCaras).not.toBeNull();
-    expect(p.reserva.mesesParaCompletar).toBeGreaterThan(p.dividas.mesesParaQuitarCaras!);
+    // R$ 480 não vencem os ~R$ 596 de juros do mês: no equilibrado não zera, e o plano diz que o acelerado zera
+    expect(p.dividas.jurosMensaisCaras).toBeGreaterThan(p.aporte);
+    expect(p.dividas.mesesParaQuitarCaras).toBeNull();
+    expect(p.diagnosticoCaras).toMatchObject({ ritmoQueResolve: "acelerado", mesesNoRitmoQueResolve: 13 });
     esperarInvariantes(p);
   });
 
-  it("rotativo alto SEM fôlego → degrau 0: fôlego primeiro, o resto vai pra dívida no MESMO mês", () => {
+  it("rotativo SEM nada guardado → degrau 1 direto: nada espera um fôlego, tudo vai pra dívida", () => {
     const p = gerarPlano(
       perfil({
         rendaMensal: 3000,
@@ -151,20 +150,17 @@ describe("cascata — cenários da persona", () => {
         custoMoradia: 1000,
         gastosFixos: gastos(800),
         dividas: [{ tipo: "rotativo", saldo: 1000 }],
-        guardado: 500,
+        guardado: 0,
       }),
     );
-    expect(p.degrau).toBe(0);
-    expect(p.folego).toMatchObject({ alvo: 1000, atual: 500, falta: 500, ok: false });
-    expect(p.aporte).toBe(720);
-    expect(p.livre).toBe(480);
-    expect(p.alocacoes).toHaveLength(2);
-    expect(p.alocacoes[0]).toMatchObject({ destino: "folego", valor: 500 });
-    expect(p.alocacoes[1]).toMatchObject({ destino: "divida_cara", valor: 220 });
-    // a reserva não recebe nada enquanto há dívida cara
+    expect(p.degrau).toBe(1);
+    expect(p.aporte).toBe(480);
+    expect(p.livre).toBe(720);
+    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "divida_cara", valor: 480 })]);
+    expect(destinos(p)).not.toContain("folego");
     expect(destinos(p)).not.toContain("reserva");
-    expect(p.decisao.titulo.toLowerCase()).toContain("fôlego");
-    expect(typeof p.dividas.mesesParaQuitarCaras).toBe("number");
+    expect(p.decisao.titulo).toContain("rotativo");
+    expect(p.dividas.mesesParaQuitarCaras).toBe(3);
     esperarInvariantes(p);
   });
 
@@ -172,27 +168,28 @@ describe("cascata — cenários da persona", () => {
     ["pj", 6],
     ["informal", 6],
     ["clt", 3],
-  ] as const)("%s sem reserva → multiplicador %i", (tipoRenda, mult) => {
+  ] as const)("%s → reserva sugerida de %i meses, sem virar degrau", (tipoRenda, mult) => {
     const p = gerarPlano(perfil({ tipoRenda, guardado: 1000 }));
     expect(MULTIPLICADOR_RESERVA[tipoRenda]).toBe(mult);
-    expect(p.reserva.multiplicador).toBe(mult);
-    expect(p.reserva.alvo).toBe(mult * p.resumo.custoTotal);
-    expect(p.folego.ok).toBe(true);
-    expect(p.degrau).toBe(2);
-    expect(p.alocacoes[0].destino).toBe("reserva");
-    expect(p.decisao.titulo.toLowerCase()).toContain("reserva");
-    expect(p.decisao.texto).toContain(`${mult} meses`);
+    expect(p.reservaSugerida).toEqual({
+      multiplicador: mult,
+      alvo: mult * p.resumo.custoTotal,
+      foraDaMeta: 1000,
+      coberta: false,
+    });
+    expect(p.degrau).toBe(4);
+    expect(p.alocacoes[0].destino).toBe("metas");
+    expect(p.decisao.titulo.toLowerCase()).toContain("meta");
     esperarInvariantes(p);
   });
 
   it("mora com os pais e sobra muito, tudo resolvido → degrau 4, alocação metas", () => {
     const p = gerarPlano(perfil({ guardado: 10000 }));
-    expect(p.folego.ok).toBe(true);
-    expect(p.reserva.ok).toBe(true);
+    expect(p.reservaSugerida.coberta).toBe(true);
     expect(p.degrau).toBe(4);
-    expect(p.aporte).toBe(480);
-    expect(p.livre).toBe(1120);
-    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "metas", valor: 480 })]);
+    expect(p.aporte).toBe(320);
+    expect(p.livre).toBe(1280);
+    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "metas", valor: 320 })]);
     expect(p.decisao.titulo.toLowerCase()).toContain("meta");
     esperarInvariantes(p);
   });
@@ -317,7 +314,7 @@ describe("cascata — cenários da persona", () => {
       perfil({ rendaMensal: 2000, dividas: [{ tipo: "rotativo", saldo: 30000 }], guardado: 1000 }),
     );
     expect(p.degrau).toBe(1);
-    expect(p.aporte).toBe(770);
+    expect(p.aporte).toBe(440);
     expect(p.dividas.jurosMensaisCaras).toBeGreaterThan(p.aporte);
     expect(p.dividas.mesesParaQuitarCaras).toBeNull();
     expect(p.proximosPassos.some((t) => t.includes("Renegociar"))).toBe(true);
@@ -340,25 +337,24 @@ describe("cascata — cenários da persona", () => {
     expect(p.dividas.totalCaras).toBe(3000);
     expect(p.decisao.titulo).toContain("rotativo");
     expect(p.decisao.titulo).not.toContain("cheque");
-    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "divida_cara", valor: 1120 })]);
+    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "divida_cara", valor: 640 })]);
     expect(p.alocacoes[0].titulo).toBe("Dívidas caras");
     expect(p.alocacoes[0].descricao).toContain("rotativo");
     expect(p.proximosPassos.some((t) => t.includes("maior taxa primeiro"))).toBe(true);
     esperarInvariantes(p);
   });
 
-  it("só financiamento com reserva completa → degrau 3, alocação divida_media, mesesParaQuitarMedias número", () => {
+  it("só financiamento → degrau 3, alocação divida_media, mesesParaQuitarMedias número", () => {
     const p = gerarPlano(
       perfil({ dividas: [{ tipo: "financiamento", saldo: 15000, parcela: 500 }], guardado: 10000 }),
     );
     expect(p.resumo.custoTotal).toBe(1400);
-    expect(p.reserva.ok).toBe(true);
     expect(p.dividas.caras).toHaveLength(0);
     expect(p.dividas.medias).toHaveLength(1);
     expect(p.degrau).toBe(3);
-    expect(p.aporte).toBe(440);
-    expect(p.livre).toBe(660);
-    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "divida_media", valor: 440 })]);
+    expect(p.aporte).toBe(220);
+    expect(p.livre).toBe(880);
+    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "divida_media", valor: 220 })]);
     expect(typeof p.dividas.mesesParaQuitarMedias).toBe("number");
     expect(p.dividas.mesesParaQuitarMedias!).toBeGreaterThan(0);
     expect(p.dividas.mesesParaQuitarCaras).toBeNull();
@@ -366,18 +362,17 @@ describe("cascata — cenários da persona", () => {
     esperarInvariantes(p);
   });
 
-  it("financiamento com reserva INcompleta → degrau 2 (reserva vem antes da dívida média)", () => {
+  it("financiamento com pouco guardado → degrau 3 também: a reserva não passa na frente da dívida média", () => {
     const p = gerarPlano(
       perfil({ dividas: [{ tipo: "financiamento", saldo: 15000, parcela: 500 }], guardado: 2000 }),
     );
-    expect(p.folego.ok).toBe(true);
-    expect(p.reserva).toMatchObject({ alvo: 4200, atual: 2000, falta: 2200, ok: false });
+    expect(p.reservaSugerida).toEqual({ multiplicador: 3, alvo: 4200, foraDaMeta: 2000, coberta: false });
     expect(p.dividas.medias).toHaveLength(1);
-    expect(p.degrau).toBe(2);
-    expect(p.aporte).toBe(550);
-    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "reserva", valor: 550 })]);
-    expect(destinos(p)).not.toContain("divida_media");
-    expect(p.decisao.titulo.toLowerCase()).toContain("reserva");
+    expect(p.degrau).toBe(3);
+    expect(p.aporte).toBe(220);
+    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "divida_media", valor: 220 })]);
+    expect(destinos(p)).not.toContain("reserva");
+    expect(p.decisao.titulo.toLowerCase()).toContain("antecipar");
     esperarInvariantes(p);
   });
 
@@ -404,18 +399,15 @@ describe("cascata — cenários da persona", () => {
     expect(p.degrau).toBe(4);
   });
 
-  it("custos zero (pais, fixo 0, sem dívida) → fôlego = piso, reserva.alvo ≥ fôlego, nada quebra", () => {
+  it("custos zero (pais, fixo 0, sem dívida) → reserva sugerida 0 e já coberta, nada quebra", () => {
     const p = gerarPlano(perfil({ rendaMensal: 1600, gastosFixos: gastos(0) }));
     expect(p.resumo.custoTotal).toBe(0);
     expect(p.resumo.taxaExcedente).toBe(1);
-    expect(p.folego.alvo).toBe(FOLEGO_PISO);
-    expect(p.reserva.alvo).toBeGreaterThanOrEqual(p.folego.alvo);
-    expect(p.degrau).toBe(0);
-    expect(p.aporte).toBe(960);
-    expect(p.alocacoes[0]).toMatchObject({ destino: "folego", valor: FOLEGO_PISO });
-    // o fôlego já completa a reserva (alvo igual ao piso); o resto vai pra metas
-    expect(p.alocacoes[1]).toMatchObject({ destino: "metas", valor: 660 });
-    for (const v of [p.aporte, p.livre, p.reserva.alvo, p.reserva.falta, p.folego.falta]) {
+    expect(p.reservaSugerida).toEqual({ multiplicador: 3, alvo: 0, foraDaMeta: 0, coberta: true });
+    expect(p.degrau).toBe(4);
+    expect(p.aporte).toBe(320);
+    expect(p.alocacoes).toEqual([expect.objectContaining({ destino: "metas", valor: 320 })]);
+    for (const v of [p.aporte, p.livre, p.reservaSugerida.alvo, p.reservaSugerida.foraDaMeta]) {
       expect(Number.isFinite(v)).toBe(true);
     }
     for (const t of [p.decisao.titulo, p.decisao.texto, ...p.proximosPassos]) {
@@ -424,55 +416,41 @@ describe("cascata — cenários da persona", () => {
     esperarInvariantes(p);
   });
 
-  it("guardado enorme → folego.atual e reserva.atual limitados ao alvo, degrau 4", () => {
+  it("guardado enorme → reserva sugerida coberta, degrau 4", () => {
     const p = gerarPlano(perfil({ guardado: 1_000_000 }));
-    expect(p.folego.atual).toBe(p.folego.alvo);
-    expect(p.folego.falta).toBe(0);
-    expect(p.reserva.atual).toBe(p.reserva.alvo);
-    expect(p.reserva.falta).toBe(0);
-    expect(p.reserva.mesesParaCompletar).toBe(0);
+    expect(p.reservaSugerida).toEqual({ multiplicador: 3, alvo: 2700, foraDaMeta: 1_000_000, coberta: true });
     expect(p.degrau).toBe(4);
     esperarInvariantes(p);
   });
 
-  it("o fôlego alocado no mês conta pra reserva: a alocação de reserva desconta o que foi pro fôlego", () => {
-    // custoTotal 300 → fôlego 300, reserva 900 (clt). Aporte 1620 dá pra passar dos dois.
+  it("sem dívida, o aporte inteiro vai pras metas: nenhum pedaço fica preso em fôlego ou reserva", () => {
+    // custoTotal 300: antes o aporte se dividia em fôlego, reserva e metas
     const p = gerarPlano(perfil({ rendaMensal: 3000, gastosFixos: gastos(300) }));
-    expect(p.folego.alvo).toBe(300);
-    expect(p.reserva).toMatchObject({ alvo: 900, falta: 900 });
-    expect(p.degrau).toBe(0);
-    expect(p.aporte).toBe(1620);
-    expect(p.alocacoes.map((a) => [a.destino, a.valor])).toEqual([
-      ["folego", 300],
-      ["reserva", 600], // 900 − 300 que já foi pro fôlego, e não 900
-      ["metas", 720],
-    ]);
+    expect(p.degrau).toBe(4);
+    expect(p.aporte).toBe(540);
+    expect(p.alocacoes.map((a) => [a.destino, a.valor])).toEqual([["metas", 540]]);
+    expect(p.reservaSugerida).toMatchObject({ alvo: 900, coberta: false });
     esperarInvariantes(p);
   });
 
-  describe("reserva.mesesParaCompletar", () => {
-    it("0 quando a reserva está ok", () => {
-      expect(gerarPlano(perfil({ guardado: 10000 })).reserva.mesesParaCompletar).toBe(0);
+  describe("reservaSugerida", () => {
+    it("o guardado não muda o prazo da dívida cara: a reserva não espera nem é esperada", () => {
+      const semNada = gerarPlano(perfil({ dividas: [{ tipo: "rotativo", saldo: 3000 }], guardado: 0 }));
+      const comReserva = gerarPlano(perfil({ dividas: [{ tipo: "rotativo", saldo: 3000 }], guardado: 5000 }));
+      expect(semNada.degrau).toBe(1);
+      expect(comReserva.degrau).toBe(1);
+      expect(semNada.aporte).toBe(comReserva.aporte);
+      expect(semNada.dividas.mesesParaQuitarCaras).toBe(9);
+      expect(comReserva.dividas.mesesParaQuitarCaras).toBe(9);
+      expect(semNada.reservaSugerida.coberta).toBe(false);
+      expect(comReserva.reservaSugerida.coberta).toBe(true);
     });
 
-    it("número coerente com o aporte quando a reserva recebe aporte (degrau 2)", () => {
-      const p = gerarPlano(perfil({ guardado: 1000 }));
-      expect(p.degrau).toBe(2);
-      expect(p.reserva.falta).toBe(1700);
-      expect(p.aporte).toBe(800);
-      expect(p.reserva.mesesParaCompletar).toBe(Math.ceil(1700 / 800));
-      expect(p.proximosPassos.some((t) => t.includes("fica completa em"))).toBe(true);
-    });
-
-    it("com dívida cara na frente, conta o prazo da dívida e depois o da reserva", () => {
-      const p = gerarPlano(perfil({ dividas: [{ tipo: "rotativo", saldo: 3000 }], guardado: 1000 }));
-      expect(p.degrau).toBe(1);
-      expect(p.reserva.ok).toBe(false);
-      const quitacao = p.dividas.mesesParaQuitarCaras!;
-      expect(quitacao).toBeGreaterThan(0);
-      // depois da dívida, a reserva recebe excedente × PROPORCAO_APORTE[2]
-      const ritmoReserva = p.resumo.excedente * 0.5;
-      expect(p.reserva.mesesParaCompletar).toBe(quitacao + Math.ceil(p.reserva.falta / ritmoReserva));
+    it("com dívida cara na frente, a sugestão é a mesma de quem não deve (sem parcela, o custo é o mesmo)", () => {
+      const comCara = gerarPlano(perfil({ dividas: [{ tipo: "rotativo", saldo: 3000 }], guardado: 1000 }));
+      const semDivida = gerarPlano(perfil({ guardado: 1000 }));
+      expect(comCara.reservaSugerida).toEqual(semDivida.reservaSugerida);
+      expect(destinos(comCara)).toEqual(["divida_cara"]);
     });
   });
 
@@ -485,9 +463,8 @@ describe("cascata — cenários da persona", () => {
     expect(com.resumo.parcelas).toBe(400);
     expect(com.resumo.custoTotal).toBe(sem.resumo.custoTotal + 400);
     expect(com.resumo.excedente).toBe(sem.resumo.excedente - 400);
-    // a parcela também sobe o alvo do fôlego e da reserva (custo total inclui parcela)
-    expect(com.folego.alvo).toBe(1000);
-    expect(com.reserva.alvo).toBe(3 * 1300);
+    // a parcela também sobe a reserva sugerida (custo total inclui parcela)
+    expect(com.reservaSugerida.alvo).toBe(3 * 1300);
   });
 
   it("parcela de dívida com saldo zero é ignorada", () => {
@@ -677,25 +654,17 @@ describe("cascata — invariantes em lote", () => {
     }
   });
 
-  it("degrau é o primeiro insatisfeito, na ordem fôlego → cara → reserva → média → metas", () => {
+  it("degrau é o primeiro insatisfeito, na ordem cara → média → metas (nunca fôlego nem reserva)", () => {
     for (const c of cenarios) {
       const p = gerarPlano(c);
-      const esperado: Degrau = !p.folego.ok
-        ? 0
-        : p.dividas.caras.length > 0
-          ? 1
-          : !p.reserva.ok
-            ? 2
-            : p.dividas.medias.length > 0
-              ? 3
-              : 4;
+      const esperado: Degrau = p.dividas.caras.length > 0 ? 1 : p.dividas.medias.length > 0 ? 3 : 4;
       expect(p.degrau).toBe(esperado);
-      // fôlego e reserva nunca passam do alvo
-      expect(p.folego.atual).toBeLessThanOrEqual(p.folego.alvo);
-      expect(p.reserva.atual).toBeLessThanOrEqual(p.reserva.alvo);
-      expect(p.reserva.alvo).toBeGreaterThanOrEqual(p.folego.alvo);
-      expect(p.folego.alvo).toBeGreaterThanOrEqual(FOLEGO_PISO);
-      expect(p.folego.alvo).toBeLessThanOrEqual(FOLEGO_TETO);
+      // a reserva sugerida: multiplicador × custo, comparada com o que está fora da meta
+      const { reservaSugerida: r } = p;
+      expect(r.multiplicador).toBe(MULTIPLICADOR_RESERVA[c.tipoRenda]);
+      expect(r.alvo).toBeCloseTo(r.multiplicador * p.resumo.custoTotal, 2);
+      expect(r.foraDaMeta).toBeCloseTo(c.guardado - p.guardadoNaMeta, 2);
+      expect(r.coberta).toBe(r.foraDaMeta >= r.alvo);
       // dívidas ordenadas da mais cara pra mais barata
       const taxas = p.dividas.avaliadas.map((d) => d.taxaAnual);
       for (let i = 1; i < taxas.length; i++) expect(taxas[i]).toBeLessThanOrEqual(taxas[i - 1]);
@@ -769,39 +738,38 @@ describe("cascata — invariantes em lote", () => {
         expect(p.degrau).toBe(1);
         expect(p.livre).toBeGreaterThanOrEqual(p.resumo.renda * MARGEM_MINIMA_CORTE);
       }
-      // o mesmo cenário sem o fôlego montado, onde o acelerado pede 0,80 (R$ 960):
-      // o piso segura em R$ 900 e sobram exatamente os 10% da renda
-      const semFolego = gerarPlano({ ...cenario, guardado: 0, ritmo: "acelerado" });
-      expect(semFolego.degrau).toBe(0);
-      expect(semFolego.piso.sugerido).toBe(960);
-      expect(semFolego.aporte).toBe(900);
-      expect(semFolego.livre).toBe(300);
-      expect(semFolego.livre).toBe(semFolego.resumo.renda * MARGEM_MINIMA_CORTE);
+      // o mesmo cenário com R$ 500 a mais de gasto (sobra 700), onde o acelerado
+      // pede 60% (R$ 420): o piso segura em R$ 400 e sobram exatamente os 10% da renda
+      const apertado = gerarPlano({ ...cenario, gastosFixos: gastos(1300), ritmo: "acelerado" });
+      expect(apertado.degrau).toBe(1);
+      expect(apertado.piso.sugerido).toBe(420);
+      expect(apertado.aporte).toBe(400);
+      expect(apertado.livre).toBe(300);
+      expect(apertado.livre).toBe(apertado.resumo.renda * MARGEM_MINIMA_CORTE);
     });
 
-    it("o piso morde quando o acelerado passaria da margem: R$ 50 a mais de gasto e o teto aparece", () => {
+    it("o piso morde quando o acelerado passaria da margem: sobra de R$ 400 numa renda de R$ 3.000 e o teto aparece", () => {
       const p = gerarPlano(
         perfil({
           rendaMensal: 3000,
           moradia: "aluguel",
           custoMoradia: 1000,
-          gastosFixos: gastos(850),
+          gastosFixos: gastos(1600),
           ritmo: "acelerado",
         }),
       );
-      expect(p.resumo.excedente).toBe(1150);
-      expect(p.degrau).toBe(0);
-      expect(p.piso).toEqual({ sugerido: 920, teto: 850, mordeu: true });
-      expect(p.aporte).toBe(850);
+      expect(p.resumo.excedente).toBe(400);
+      expect(p.degrau).toBe(4);
+      // 30% de 400 = 120, mas só cabe 400 − 300 (10% da renda) = 100
+      expect(p.piso).toEqual({ sugerido: 120, teto: 100, mordeu: true });
+      expect(p.aporte).toBe(100);
       expect(p.livre).toBe(300);
       esperarInvariantes(p);
     });
 
     /** null = "nunca, nesse ritmo": pro prazo, é o pior valor possível */
     const prazos = (p: Plano) =>
-      [p.dividas.mesesParaQuitarCaras, p.reserva.mesesParaCompletar, p.dividas.mesesParaQuitarMedias].map(
-        (m) => (m === null ? Infinity : m),
-      );
+      [p.dividas.mesesParaQuitarCaras, p.dividas.mesesParaQuitarMedias].map((m) => (m === null ? Infinity : m));
 
     it("monotonicidade: acelerado nunca projeta prazo maior que equilibrado, nem equilibrado maior que leve", () => {
       for (const c of cenarios) {

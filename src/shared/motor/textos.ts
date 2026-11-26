@@ -109,8 +109,6 @@ interface Contexto {
   resumo: Resumo;
   degrau: Degrau;
   ritmo: Ritmo;
-  folego: Folego;
-  reserva: Reserva;
   dividas: QuadroDividas;
   diagnosticoCaras: DiagnosticoDividaCara | null;
   corte: PlanoDeCorte | null;
@@ -119,8 +117,6 @@ interface Contexto {
   aporteEditado?: boolean;
   livre: number;
 }
-
-const rendaEhFixa = (p: Perfil) => p.tipoRenda === "clt";
 
 function decisao(c: Contexto): { titulo: string; texto: string } {
   if (c.corte) {
@@ -136,12 +132,8 @@ function decisao(c: Contexto): { titulo: string; texto: string } {
     };
   }
 
+  // os degraus 0 (fôlego) e 2 (reserva) não acontecem mais (saíram da cascata em 26/11/2026): caem na meta
   switch (c.degrau) {
-    case 0:
-      return {
-        titulo: `Seu próximo passo é montar um fôlego de ${formatBRL(c.folego.alvo)}.`,
-        texto: `É um colchão pequeno, em conta com liquidez diária, pra um imprevisto não te empurrar pro cartão. Faltam ${formatBRL(c.folego.falta)} — e ele vem antes até das dívidas, porque sem ele qualquer surpresa desfaz o resto.`,
-      };
     case 1: {
       const d = c.dividas.caras[0];
       return {
@@ -149,22 +141,17 @@ function decisao(c: Contexto): { titulo: string; texto: string } {
         texto: `Só de juros, ${NOME_DIVIDA[d.tipo]} custa ${formatBRL(d.jurosMensais)} por mês (${formatPct(d.taxaAnual)} ao ano). Nenhuma aplicação rende isso — quitar é o melhor retorno que existe hoje pro seu dinheiro.`,
       };
     }
-    case 2:
-      return {
-        titulo: "Seu próximo passo é completar sua reserva de emergência.",
-        texto: `Como sua renda é ${rendaEhFixa(c.perfil) ? "fixa" : "variável"}, a reserva ideal é ${c.reserva.multiplicador} meses dos seus custos: ${formatBRL(c.reserva.alvo)}. Faltam ${formatBRL(c.reserva.falta)}. É o que separa um imprevisto de uma dívida.`,
-      };
     case 3: {
       const d = c.dividas.medias[0];
       return {
         titulo: `Seu próximo passo é antecipar ${NOME_DIVIDA[d.tipo]}.`,
-        texto: `A taxa d${pronome(d.tipo)} (${formatPct(d.taxaAnual)} ao ano) é maior do que o dinheiro rende parado. Com a reserva completa, cada parcela antecipada é ganho garantido.`,
+        texto: `A taxa d${pronome(d.tipo)} (${formatPct(d.taxaAnual)} ao ano) é maior do que o dinheiro rende parado. Sem dívida cara na frente, cada parcela antecipada é ganho garantido.`,
       };
     }
-    case 4:
+    default:
       return {
         titulo: "Você já pode definir uma meta.",
-        texto: "Sem dívida cara e com reserva completa, todo real que sobra pode trabalhar pra algo seu. Escolha um objetivo e guarde esse valor separado pra ele.",
+        texto: "Sem dívida pela frente, todo real que sobra pode trabalhar pra algo seu. Escolha um objetivo e guarde esse valor separado pra ele.",
       };
   }
 }
@@ -271,10 +258,6 @@ function proximosPassos(c: Contexto): string[] {
 
   passos.push(primeiroPasso(c));
 
-  if (!c.folego.ok) {
-    passos.push(`Deixe o fôlego numa conta separada, com liquidez diária. Não é investimento: é pra não precisar do cartão.`);
-  }
-
   if (c.dividas.caras.length > 0) {
     const m = c.dividas.mesesParaQuitarCaras;
     if (m === null) {
@@ -292,17 +275,6 @@ function proximosPassos(c: Contexto): string[] {
     if (c.dividas.caras.length > 1) {
       passos.push("Pague a de maior taxa primeiro e só o mínimo nas outras. Quando ela zerar, a parcela dela reforça a próxima.");
     }
-  }
-
-  if (c.folego.ok && c.dividas.caras.length === 0 && !c.reserva.ok) {
-    const m = c.reserva.mesesParaCompletar;
-    // aqui não há nada acima da reserva (fôlego ok, sem dívida cara): sem
-    // prazo, o único motivo é não estar guardando nada
-    passos.push(
-      m === null
-        ? `Com nada sendo guardado por mês, a reserva de ${formatBRL(c.reserva.alvo)} não avança. Qualquer valor já começa a encher.`
-        : `Nesse ritmo, a reserva de ${formatBRL(c.reserva.alvo)} fica completa em ${formatMeses(m)}.`,
-    );
   }
 
   if (c.degrau === 3 && c.dividas.mesesParaQuitarMedias !== null) {
