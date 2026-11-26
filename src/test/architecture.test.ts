@@ -22,6 +22,8 @@ const GRAFO: Record<string, readonly string[]> = {
   organizacao: [],
   // investimentos só depende do motor: as regras (classes, sequência das operações, limites) são de lá
   investimentos: [],
+  // indices é dado público (Banco Central): não conhece pessoa nenhuma, e privacidade não passa por ele
+  indices: [],
   'gastos-fixos': ['categorias'],
   perfil: ['categorias', 'gastos-fixos', 'dividas'],
   'check-ins': ['planos', 'identidade'],

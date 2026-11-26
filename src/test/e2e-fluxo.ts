@@ -6,6 +6,7 @@ import { loadConfig } from '../main/config';
 import { createContainer, type Container, type Repositories } from '../main/container';
 import { createJobs } from '../main/jobs/jobs';
 import { mountModules } from '../main/routes';
+import { InMemoryIndicesProvider } from '../modules/indices/infra';
 import type { BackgroundJobs } from '../shared/application/ports';
 import { CATEGORIAS } from '../shared/motor/categorias';
 import type { ErrorLogger } from '../shared/infra/http/error-handler';
@@ -66,6 +67,7 @@ export const PASSOS_DO_FLUXO = [
   'PUT /organizacao guarda a árvore de grupos, e o PUT seguinte substitui ela inteira',
   'o que a Ana já tem guardado entra na meta, em potes: volta igual e o plano tira isso do fôlego e da reserva',
   'investimentos: a Ana registra uma ação e um CDB, com operações e cotação; vender mais do que tem é 422 e o Bruno não enxerga nada dela',
+  'índices oficiais: a Ana recebe CDI, Selic e IPCA (de um Banco Central dublê), o Bruno os mesmos do cache, e sem sessão é 401',
   'job do dia 1 abre setembro e manda o e-mail com descadastro no fragmento; rodar de novo não duplica',
   'descadastro pelo link do e-mail: sessão não serve como token; o do e-mail vale e é idempotente',
   'GET /me/exportar traz tudo da Ana e nada do Bruno',
@@ -79,9 +81,28 @@ export interface AmbienteE2E {
   app: Express;
   mailer: InMemoryMailer;
   clock: FixedClock;
+  /** o Banco Central do e2e: um dublê com as séries de INDICES_PUBLICADOS_E2E (nunca o de verdade) */
+  indicesProvider: InMemoryIndicesProvider;
   /** erros 500: o fluxo termina conferindo que ficou vazio */
   errosInesperados: unknown[];
 }
+
+/** O que o Banco Central dublê "publicou" até 17/09/2026, o dia do fluxo. */
+export const INDICES_PUBLICADOS_E2E = {
+  cdi: [
+    { data: '2026-09-14', valor: 0.00055131 },
+    { data: '2026-09-15', valor: 0.00055131 },
+    { data: '2026-09-16', valor: 0.00055132 },
+  ],
+  selic: [
+    { data: '2026-09-15', valor: 0.00055131 },
+    { data: '2026-09-16', valor: 0.00055131 },
+  ],
+  ipca: [
+    { data: '2026-08-01', valor: -0.0011 },
+    { data: '2026-09-01', valor: 0.0048 },
+  ],
+};
 
 /** Monta a API como o server.ts monta, com as variáveis de `env` por cima das de teste. */
 export function montarAmbiente(env: Record<string, string> = {}): AmbienteE2E {
@@ -96,7 +117,9 @@ export function montarAmbiente(env: Record<string, string> = {}): AmbienteE2E {
   });
   const mailer = new InMemoryMailer();
   const clock = new FixedClock('2026-09-17T12:00:00.000Z');
-  const container = createContainer(config, { mailer, clock });
+  // a suíte nunca bate no Banco Central de verdade: a fonte dos índices é um dublê, trocado no container
+  const indicesProvider = new InMemoryIndicesProvider(INDICES_PUBLICADOS_E2E);
+  const container = createContainer(config, { mailer, clock, indicesProvider });
 
   const errosInesperados: unknown[] = [];
   const errorLogger: ErrorLogger = { error: (_mensagem, contexto) => errosInesperados.push(contexto) };
@@ -108,7 +131,7 @@ export function montarAmbiente(env: Record<string, string> = {}): AmbienteE2E {
     readiness: container.readiness,
     errorLogger,
   });
-  return { container, app, mailer, clock, errosInesperados };
+  return { container, app, mailer, clock, indicesProvider, errosInesperados };
 }
 
 // ── o perfil como o onboarding do frontend manda ─────────────────────────────
@@ -1309,6 +1332,36 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
     },
   );
 
+  await passo(
+    'índices oficiais: a Ana recebe CDI, Selic e IPCA (de um Banco Central dublê), o Bruno os mesmos do cache, e sem sessão é 401',
+    async () => {
+      /*
+        O que a carteira da Ana pede pra fazer o CDB render: desde 15/09, a
+        operação mais antiga dela num pós-fixado. A fonte é o dublê do
+        montarAmbiente; o cache é o banco de verdade (memória ou Postgres).
+      */
+      await api.chamar('anonimo', 'get', '/indices?desde=2026-09-15', { status: 401 });
+
+      const res = await api.chamar('ana', 'get', '/indices?desde=2026-09-15', { sessao: ana.sessao, status: 200 });
+      expect(res.headers['cache-control']).toBe('private, max-age=3600');
+      expect(res.body).toEqual({
+        cdi: INDICES_PUBLICADOS_E2E.cdi.slice(1),
+        selic: INDICES_PUBLICADOS_E2E.selic,
+        // o IPCA vem desde o MÊS de `desde`
+        ipca: [{ data: '2026-09-01', valor: 0.0048 }],
+      });
+      expect(amb.indicesProvider.buscas).toHaveLength(3);
+
+      // índice é público: o Bruno recebe o mesmo, do cache — o Banco Central não é chamado de novo
+      const doBruno = await api.chamar('bruno', 'get', '/indices?desde=2026-09-15', { sessao: bruno.sessao, status: 200 });
+      expect(doBruno.body).toEqual(res.body);
+      expect(amb.indicesProvider.buscas).toHaveLength(3);
+
+      const noFuturo = await api.chamar('ana', 'get', '/indices?desde=2026-09-18', { sessao: ana.sessao, status: 400 });
+      expect(noFuturo.body.error.details).toEqual({ desde: 'A data não pode ser depois de hoje' });
+    },
+  );
+
   await passo('job do dia 1 abre setembro e manda o e-mail com descadastro no fragmento; rodar de novo não duplica', async () => {
     // 00:30 do dia 1 em São Paulo
     clock.set('2026-10-01T03:30:00.000Z');
@@ -1461,6 +1514,8 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
     ]);
     expect(res.text).not.toContain(investimentosDaAna.acao);
     expect(res.text).not.toContain(investimentosDaAna.cdb);
+    // os índices oficiais são públicos, não dado da Ana: ficam fora do arquivo
+    expect(dados).not.toHaveProperty('indices');
 
     expect(res.text).not.toContain(bruno.email);
     expect(res.text).not.toContain('Notebook');
@@ -1499,6 +1554,8 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
     await api.chamar('anonimo', 'get', `/metas/publicas/${metaDaAna.slug}`, { status: 404 });
 
     expect(await retratoDaConta(r, ana.id)).toEqual(CONTA_INEXISTENTE);
+    // o cache dos índices é público, de ninguém: a exclusão da conta não mexe nele
+    expect(await r.indices.listSince('cdi', '2026-09-15')).toEqual(INDICES_PUBLICADOS_E2E.cdi.slice(1));
   });
 
   await passo('Bruno continua intacto', async () => {

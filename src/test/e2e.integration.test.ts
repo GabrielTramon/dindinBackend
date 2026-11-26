@@ -81,6 +81,8 @@ describe('e2e (Postgres)', () => {
       cotacoesInvestimento: 0,
     });
 
+    // o cache dos índices é público: continua inteiro depois da exclusão da Ana (2 CDI, 2 Selic, 1 IPCA)
+    expect(await p.indiceEconomico.count()).toBe(5);
 
     // o catálogo inteiro, e nenhuma personalizada (a "Clube" da Ana foi junto)
     expect(await p.categoriaGastoFixo.count()).toBe(CATEGORIAS.length);

@@ -228,3 +228,32 @@ describe('loadConfig', () => {
     });
   });
 });
+
+describe('INDICES_PROVEDOR (de onde vêm CDI, Selic e IPCA)', () => {
+  const memoria = { PERSISTENCIA: 'memoria', JWT_SECRET: SEGREDO };
+
+  it('sem valor: o Banco Central — menos com NODE_ENV=test, em que a suíte nunca bate nele', () => {
+    const producao = {
+      NODE_ENV: 'production',
+      JWT_SECRET: SEGREDO,
+      DATABASE_URL: 'postgresql://u:p@db:5432/dindin',
+      EMAIL_PROVEDOR: 'resend',
+      RESEND_API_KEY: 're_x',
+      CORS_ORIGIN: 'https://dindin.app',
+      APP_URL: 'https://dindin.app',
+    };
+    expect(loadConfig({ ...memoria }).indices).toEqual({ provider: 'bcb' });
+    expect(loadConfig(producao).indices).toEqual({ provider: 'bcb' });
+    expect(loadConfig({ ...memoria, NODE_ENV: 'test' }).indices).toEqual({ provider: 'nenhum' });
+  });
+
+  it('valor explícito vence o padrão do ambiente; vazio vale como ausente', () => {
+    expect(loadConfig({ ...memoria, INDICES_PROVEDOR: 'nenhum' }).indices).toEqual({ provider: 'nenhum' });
+    expect(loadConfig({ ...memoria, NODE_ENV: 'test', INDICES_PROVEDOR: 'bcb' }).indices).toEqual({ provider: 'bcb' });
+    expect(loadConfig({ ...memoria, INDICES_PROVEDOR: ' ' }).indices).toEqual({ provider: 'bcb' });
+  });
+
+  it('outro valor é recusado, dizendo qual variável', () => {
+    expect(() => loadConfig({ ...memoria, INDICES_PROVEDOR: 'ipea' })).toThrow(/INDICES_PROVEDOR/);
+  });
+});

@@ -5,12 +5,12 @@ import { APP_URL_E2E, executarFluxoCompleto, montarAmbiente, PASSOS_DO_FLUXO, re
 
 /*
   Ponta a ponta com PERSISTENCIA=memoria: a composição inteira da produção
-  (config → container → rotas dos onze módulos), sem banco. O mesmo fluxo roda
+  (config → container → rotas dos doze módulos), sem banco. O mesmo fluxo roda
   contra Postgres em e2e.integration.test.ts.
 */
 
 describe('e2e (memória)', () => {
-  it('o fluxo completo: conta com senha → confirmação → senha nova → perfil → plano → meta → check-in → organização → investimentos → job → descadastro → exportar → excluir', async () => {
+  it('o fluxo completo: conta com senha → confirmação → senha nova → perfil → plano → meta → check-in → organização → investimentos → índices → job → descadastro → exportar → excluir', async () => {
     const ambiente = montarAmbiente();
     const { ana, bruno, passos } = await executarFluxoCompleto(ambiente);
 

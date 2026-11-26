@@ -538,3 +538,34 @@ model CotacaoInvestimento {
   @@id([investimentoId, data])
   @@map("cotacoes_investimento")
 }
+
+// ----------------------------------------------------------------------------
+// Índices oficiais — o cache do Banco Central
+//
+// CDI e Selic (a taxa de cada dia útil) e IPCA (a inflação de cada mês, datada
+// no dia 1º), em FRAÇÃO, como o motor usa na carteira. Dado público, de
+// ninguém: sem FK pra subscriber, fora da exportação LGPD e da exclusão de conta.
+//
+// É o cache que responde GET /indices: a rota nunca depende do Banco Central
+// estar no ar. Linha gravada não muda (INSERT ... ON CONFLICT DO NOTHING).
+// ----------------------------------------------------------------------------
+
+/// as séries do SGS do Banco Central: CDI (12), Selic (11) e IPCA (433)
+enum SerieIndice {
+  CDI
+  SELIC
+  IPCA
+
+  @@map("serie_indice")
+}
+
+model IndiceEconomico {
+  serie SerieIndice
+  /// CDI e Selic: o dia útil; IPCA: o primeiro dia do mês
+  data  DateTime    @db.Date
+  /// a taxa do período em fração: ao dia (CDI, Selic) ou ao mês (IPCA). 0,050788% ao dia = 0.00050788
+  valor Decimal     @db.Decimal(14, 10)
+
+  @@id([serie, data])
+  @@map("indices_economicos")
+}

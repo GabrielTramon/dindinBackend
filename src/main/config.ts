@@ -55,6 +55,13 @@ const schema = z
     EMAIL_PROVEDOR: z.enum(['console', 'resend']).default('console'),
     EMAIL_REMETENTE: z.string().default('dindin <nao-responda@dindin.app>'),
     RESEND_API_KEY: z.string().optional(),
+
+    /**
+     * De onde GET /indices completa o cache dos índices oficiais (CDI, Selic, IPCA):
+     * bcb = API SGS do Banco Central; nenhum = não busca. Sem valor: bcb — menos com
+     * NODE_ENV=test, em que a suíte nunca bate no Banco Central de verdade.
+     */
+    INDICES_PROVEDOR: z.enum(['bcb', 'nenhum']).optional(),
   })
   .superRefine((env, ctx) => {
     const problema = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
@@ -114,6 +121,8 @@ export interface AppConfig {
   linkResendCooldownSeconds: number;
   appUrl: string;
   mail: { provider: 'console' | 'resend'; from: string; resendApiKey: string | undefined };
+  /** de onde GET /indices completa o cache dos índices oficiais (INDICES_PROVEDOR) */
+  indices: { provider: 'bcb' | 'nenhum' };
 }
 
 /**
@@ -161,5 +170,6 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     linkResendCooldownSeconds: e.LINK_REENVIO_SEGUNDOS,
     appUrl: e.APP_URL.replace(/\/+$/, ''),
     mail: { provider: e.EMAIL_PROVEDOR, from: e.EMAIL_REMETENTE, resendApiKey: e.RESEND_API_KEY },
+    indices: { provider: e.INDICES_PROVEDOR ?? (e.NODE_ENV === 'test' ? 'nenhum' : 'bcb') },
   };
 }

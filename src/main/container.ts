@@ -27,6 +27,13 @@ import { InMemoryDividasRepository, PrismaDividasRepository } from '../modules/d
 import type { GastosFixosRepository } from '../modules/gastos-fixos';
 import { InMemoryGastosFixosRepository, PrismaGastosFixosRepository } from '../modules/gastos-fixos/infra';
 import type { SubscribersRepository } from '../modules/identidade';
+import type { IndicesProvider, IndicesRepository } from '../modules/indices';
+import {
+  BcbIndicesProvider,
+  InMemoryIndicesRepository,
+  PrismaIndicesRepository,
+  SemIndicesProvider,
+} from '../modules/indices/infra';
 import { InMemorySubscribersRepository, PrismaSubscribersRepository } from '../modules/identidade/infra';
 import type { InvestimentosRepository } from '../modules/investimentos';
 import { InMemoryInvestimentosRepository, PrismaInvestimentosRepository } from '../modules/investimentos/infra';
@@ -68,6 +75,8 @@ export interface Repositories {
   checkIns: CheckInsRepository;
   grupos: GruposRepository;
   investimentos: InvestimentosRepository;
+  /** o cache dos índices oficiais: público, de ninguém (fora da exportação e da exclusão de conta) */
+  indices: IndicesRepository;
 }
 
 export interface Services {
@@ -83,6 +92,8 @@ export interface Services {
   sessionAccounts: SessionAccounts;
   /** o que sai do caminho da resposta (o e-mail do Esqueci a senha); os testes esperam com idle() */
   backgroundJobs: BackgroundJobs;
+  /** de onde vêm CDI, Selic e IPCA (INDICES_PROVEDOR); os testes e o e2e trocam por um dublê — nunca o Banco Central */
+  indicesProvider: IndicesProvider;
 }
 
 export interface Container {
@@ -103,6 +114,10 @@ function createMailer(config: AppConfig): Mailer {
   return new ConsoleMailer();
 }
 
+function createIndicesProvider(config: AppConfig): IndicesProvider {
+  return config.indices.provider === 'bcb' ? new BcbIndicesProvider() : new SemIndicesProvider();
+}
+
 function createPrismaRepositories(db: PrismaDatabase): Repositories {
   return {
     subscribers: new PrismaSubscribersRepository(db),
@@ -115,6 +130,7 @@ function createPrismaRepositories(db: PrismaDatabase): Repositories {
     checkIns: new PrismaCheckInsRepository(db),
     grupos: new PrismaGruposRepository(db),
     investimentos: new PrismaInvestimentosRepository(db),
+    indices: new PrismaIndicesRepository(db),
   };
 }
 
@@ -156,6 +172,8 @@ function createInMemoryRepositories(): Repositories {
     grupos: new InMemoryGruposRepository(),
     // idem: o investimento só aponta pro dono (operações e cotações moram dentro dele)
     investimentos: new InMemoryInvestimentosRepository(),
+    // dado público: não aponta pra ninguém
+    indices: new InMemoryIndicesRepository(),
   };
 }
 
@@ -171,8 +189,9 @@ function sessionAccountsOf(repositories: Repositories): SessionAccounts {
 }
 
 /**
- * @param overrides troca serviços prontos — nos testes, um relógio fixo e um
- *   e-mail em memória. O relógio trocado vale também pros tokens assinados.
+ * @param overrides troca serviços prontos — nos testes, um relógio fixo, um
+ *   e-mail em memória e a fonte dos índices (um dublê). O relógio trocado vale
+ *   também pros tokens assinados.
  */
 export function createContainer(config: AppConfig, overrides: Partial<Services> = {}): Container {
   const clock = overrides.clock ?? new SystemClock();
@@ -194,6 +213,7 @@ export function createContainer(config: AppConfig, overrides: Partial<Services> 
     passwords: overrides.passwords ?? new ScryptPasswordHasher(),
     mailer: overrides.mailer ?? createMailer(config),
     backgroundJobs: overrides.backgroundJobs ?? new InProcessBackgroundJobs(),
+    indicesProvider: overrides.indicesProvider ?? createIndicesProvider(config),
   };
 
   if (config.persistence === 'memoria') {

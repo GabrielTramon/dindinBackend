@@ -4,6 +4,7 @@ import { createCheckInsModule } from '../modules/check-ins/infra';
 import { createDividasModule } from '../modules/dividas/infra';
 import { createGastosFixosModule } from '../modules/gastos-fixos/infra';
 import { createIdentidadeModule } from '../modules/identidade/infra';
+import { createIndicesModule } from '../modules/indices/infra';
 import { createInvestimentosModule } from '../modules/investimentos/infra';
 import { createMetasModule } from '../modules/metas/infra';
 import { createOrganizacaoModule } from '../modules/organizacao/infra';
@@ -89,6 +90,10 @@ export function mountModules(api: Router, container: Container): void {
   // investimentos também não depende de ninguém: as regras são do motor. Só com conta
   // (todas as rotas exigem sessão); a transação embrulha cada leitura + compare-and-set
   api.use(createInvestimentosModule({ ...common, transactions: s.transactions, investimentos: r.investimentos }).router);
+
+  // índices oficiais: dado público, cache no banco completado pela fonte escolhida no container
+  // (INDICES_PROVEDOR). Não entram na privacidade: não são de ninguém
+  api.use(createIndicesModule({ clock: s.clock, auth, indices: r.indices, provider: s.indicesProvider }).router);
 
   api.use(
     createPrivacidadeModule({
