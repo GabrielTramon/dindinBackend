@@ -789,6 +789,13 @@ export const textosDivisor = {
     vales > 0
       ? `${formatBRL(renda)} + ${formatBRL(vales)} de vale − ${formatBRL(contas)} de contas = ${formatBRL(base)} pra dividir`
       : `${formatBRL(renda)} − ${formatBRL(contas)} de contas = ${formatBRL(base)} pra dividir`,
+  /** a conta de onde vem a sobra, embaixo do número grande: "R$ 2.800 − R$ 1.600 de contas" */
+  deOnde: (renda: number, contas: number, vales = 0) =>
+    vales > 0
+      ? `${formatBRL(renda)} + ${formatBRL(vales)} de vale − ${formatBRL(contas)} de contas`
+      : `${formatBRL(renda)} − ${formatBRL(contas)} de contas`,
+  /** o rótulo do número grande do divisor ("R$ 1.200 pra dividir") */
+  praDividir: "pra dividir",
   ajuda: "Tudo em porcentagem: se o salário mudar, a divisão acompanha.",
   /** subtítulo do Guardar: "este mês: cartão" */
   guardarEsteMes: (esteMes: string) => `este mês: ${esteMes}`,
@@ -861,4 +868,26 @@ export const textosSimulador = {
   voltarAoPlano: (valor: number) => `Voltar pro valor do plano (${formatBRL(valor)})`,
   /** o link pra calculadora, que faz a mesma conta sem o plano */
   calculadora: "Abrir a calculadora de juros compostos",
+  /**
+   * a linha com o que a conta está usando, enquanto os campos ficam fechados:
+   * "R$ 840 por mês · começando com R$ 1.000 · rendendo 0,8% ao mês · com o 13º"
+   */
+  resumo: (o: { porMes: number; inicial: number; taxaMensal: number; decimo: boolean }) =>
+    [
+      `${formatBRL(o.porMes)} por mês`,
+      o.inicial > 0 ? `começando com ${formatBRL(o.inicial)}` : null,
+      o.taxaMensal > 0
+        ? `rendendo ${(o.taxaMensal * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% ao mês`
+        : "sem rendimento",
+      o.decimo ? "com o 13º" : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  /** o botão que abre os campos (o que já tem, o valor, o rendimento, o tempo) */
+  mudarValores: "Mudar os valores",
+  /** as duas partes da barra do resultado */
+  guardados: (valor: number) => `${formatBRL(valor)} guardados`,
+  deRendimento: (valor: number) => `${formatBRL(valor)} de rendimento`,
+  /** o grupo dos atalhos de tempo, pro leitor de tela */
+  periodos: "Quanto tempo",
 };
