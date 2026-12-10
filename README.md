@@ -232,7 +232,7 @@ O corpo da resposta é exatamente o corpo do próximo PUT (sem dono, sem ordem, 
 | Método | Caminho | Auth | O que faz | Status |
 | --- | --- | --- | --- | --- |
 | GET | `/investimentos` | sessão | `{ items }` na ordem de criação, cada um inteiro: dados, `lancamentos` (ordem do motor: data; no mesmo dia compra → venda → provento) e `cotacoes` (por data) | 200 · 401 |
-| POST | `/investimentos` | sessão | `{ classe, codigo?, nome?, subtipo?, emissor?, indexador?, taxa?, vencimento?, lancamento?, cotacao? }` — a primeira operação e a cotação do dia no mesmo pedido (atômico); até 150 por pessoa. `Location: /api/v1/investimentos/:id` | 201 · 400 · 401 · 422 |
+| POST | `/investimentos` | sessão | `{ classe, codigo?, nome?, subtipo?, emissor?, indexador?, taxa?, rendeEm?, vencimento?, lancamento?, cotacao? }` (`rendeEm`: `uteis` | `corridos`, só com taxa; ausente = dias úteis) — a primeira operação e a cotação do dia no mesmo pedido (atômico); até 150 por pessoa. `Location: /api/v1/investimentos/:id` | 201 · 400 · 401 · 422 |
 | PATCH | `/investimentos/:id` | sessão | altera os dados; ausente não mexe, `null` limpa (a classe não). Classe só troca dentro do mesmo modo (cotas ↔ cotas, valor ↔ valor) | 200 · 400 · 401 · 404 · 409 · 422 |
 | DELETE | `/investimentos/:id` | sessão | exclui, com as operações e as cotações | 204 · 401 · 404 |
 | POST | `/investimentos/:id/lancamentos` | sessão | `{ tipo, data, quantidade?, preco?, valor?, custos? }` → o investimento inteiro + `Location: …/lancamentos/:lancamentoId`; venda que passa do que a pessoa tinha é 422 | 201 · 400 · 401 · 404 · 409 · 422 |
