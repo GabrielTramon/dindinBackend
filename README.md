@@ -18,11 +18,12 @@ Monólito modular com clean architecture. As regras completas (e o porquê de ca
 src/
   main/            composição — o ÚNICO lugar que escolhe implementações
     config.ts        ambiente validado de uma vez (falta algo → não sobe e diz o quê)
-    container.ts     Prisma | memória · Resend | console · relógio · ids · JWT
-    routes.ts        pluga os 12 módulos em /api/v1 e liga as portas entre eles
+    container.ts     Prisma | memória · Resend | console · brapi | nenhuma · relógio · ids · JWT
+    routes.ts        pluga os módulos em /api/v1, liga as portas entre eles e monta /tarefas
+    tarefas.ts       os jobs pelo HTTP, pra Vercel Cron (só com CRON_SECRET)
     app.ts           Express: request-id, helmet, CORS, JSON 100 kb, erros
     server.ts        boot + encerramento gracioso (SIGTERM/SIGINT)
-    jobs/            CLIs agendados fora da API (abrir-check-ins.ts)
+    jobs/            os jobs (jobs.ts) e um CLI pra cada um (abrir-check-ins.ts, alertas-de-acoes.ts)
   shared/
     domain/          AppError e subclasses, guards (dinheiro com 2 casas)
     application/     portas: Clock, IdGenerator, TransactionManager, AuthTokenService, Mailer…
@@ -41,11 +42,12 @@ Uma requisição: `app.ts` → router do módulo → `parseBody/parseParams/pars
 
 ```
 identidade, categorias, dividas, metas, planos,
-organizacao, investimentos, indices             → (nenhum módulo)
+organizacao, investimentos, indices, bolsa      → (nenhum módulo)
 gastos-fixos                                    → categorias
 perfil                                          → categorias, gastos-fixos, dividas
 check-ins                                       → planos, identidade
-privacidade                                     → todos
+alertas                                         → bolsa, identidade
+privacidade                                     → todos (menos indices e bolsa, que são públicos)
 
 portas declaradas pelo módulo e ligadas no main/routes.ts (evitam ciclo):
   gastos-fixos, dividas  ── PerfilGateway ─────────►  perfil: PerfisRepository.exists
@@ -107,7 +109,12 @@ Lidas e validadas uma vez, em `src/main/config.ts`. Modelo comentado em [.env.ex
 | `EMAIL_PROVEDOR` | `console` | `console` (imprime) ou `resend` |
 | `EMAIL_REMETENTE` | `dindin <nao-responda@dindin.app>` | remetente |
 | `RESEND_API_KEY` | — | obrigatória com `resend` |
-| `INDICES_PROVEDOR` | `bcb` (`nenhum` com `NODE_ENV=test`) | de onde vêm CDI, Selic e IPCA: `bcb` (API SGS do Banco Central, pública) ou `nenhum` (não busca nada; `GET /indices` responde só o que o cache já tem) |
+| `INDICES_PROVEDOR` | `bcb` (`nenhum` com `NODE_ENV=test`) | de onde vêm CDI, Selic e IPCA: `bcb` (API SGS do Banco Central, pública) ou `nenhum` (não busca nada; `GET /indices` responde só o que o cache já tem). Vale também pro CDI e o IPCA da régua do alerta de ações |
+| `BRAPI_TOKEN` | — | chave da brapi.dev, pro alerta de ações. Sem ela a varredura não busca nada (o resto sobe igual) |
+| `BOLSA_PROVEDOR` | `brapi` se houver token (`nenhum` com `NODE_ENV=test`) | `brapi` ou `nenhum`; `brapi` sem `BRAPI_TOKEN` não sobe |
+| `ALERTAS_LIBERADOS` | — (ninguém) | e-mails, separados por vírgula, que podem usar o alerta de ações; os outros recebem 403 |
+| `ALERTAS_COTA_MENSAL` | `450` | teto de pedidos que a varredura faz à brapi no mês (ela gasta ~180; o resto da cota é do site) |
+| `CRON_SECRET` | — | 32+ caracteres. Liga as rotas `/tarefas/*` (a Vercel Cron manda `Authorization: Bearer <CRON_SECRET>`); sem ele, 404 |
 
 ## Endpoints
 
@@ -147,6 +154,8 @@ Senha nova (redefinir ou trocar) encerra as sessões que já existiam: o token d
 | --- | --- | --- | --- | --- |
 | GET | `/me/exportar` | sessão | arquivo JSON com tudo da pessoa (sem ids nem segredos); `Content-Disposition: attachment` | 200 · 401 · 404 |
 | DELETE | `/me` | sessão | `{ "confirmacao": "EXCLUIR" }` → exclusão física de tudo, numa transação | 204 · 400 · 401 |
+
+A exportação leva também o alerta de ações (`alertaDeAcoes`: a faixa escolhida, as ações na faixa na última varredura e o dia do último aviso de cada uma; `null` sem alerta), e a exclusão apaga ele antes da conta.
 
 ### Categorias (`categorias`)
 
@@ -251,6 +260,27 @@ As regras e as mensagens são as do motor (`shared/motor/investimentos.ts`), as 
 
 `desde` antes de 2000-01-01 vale 2000-01-01; depois de hoje (São Paulo) ou fora do formato é 400 `{ desde }`. A resposta sai sempre do **cache no banco** (`indices_economicos`), que a rota completa pela API SGS do Banco Central (séries 12, 11 e 433, em janelas de até 9 anos) só no que falta — antes do primeiro dado guardado e depois do último —, no máximo uma vez por série a cada 30 min por processo (um `desde` mais antigo do que o já pedido busca na hora, só o trecho de antes). Banco Central fora do ar: vai pro log e a rota responde o que tem; **nunca 500 por causa dele**. Índice é dado público: não entra na exportação LGPD nem na exclusão de conta.
 
+### Alerta de ações (`alertas`, com a varredura do módulo `bolsa`)
+
+Só pra quem está em `ALERTAS_LIBERADOS` (os outros: 403 `PROIBIDO`).
+
+| Método | Caminho | Auth | O que faz | Status |
+| --- | --- | --- | --- | --- |
+| GET | `/alertas/acoes` | sessão | `{ alerta, varredura }`: a escolha (`notaMinima`, `notaMaxima`, `objetivo` dividendos/valorizacao, `periodo` 30d/3m/1a, `ativo`, `salvo` — sem alerta salvo vem o padrão 65–100, dividendos, 1 ano) e a última varredura da bolsa (`data`, `cdi`, `ipca`, `comNota` e `naFaixa`: `[{ codigo, nome, nota, veredito, preco }]` da maior nota pra menor), ou `null`. `no-store` | 200 · 401 · 403 |
+| PUT | `/alertas/acoes` | sessão | cria ou troca a escolha; devolve o mesmo que o GET | 200 · 400 · 401 · 403 |
+| DELETE | `/alertas/acoes` | sessão | apaga o alerta (não ter é ok; vale mesmo pra quem saiu da lista) | 204 · 401 |
+
+A nota é a mesma da calculadora (`/calculadoras/analise-de-acoes`): a régua e a tradução da brapi vêm do motor (`analise-acao.ts`, `dados-da-acao.ts`), e o CDI e o IPCA são as mesmas séries do Banco Central (4389 e 13522).
+
+### Tarefas agendadas (`main/tarefas.ts`)
+
+Só existem com `CRON_SECRET`; pedem `Authorization: Bearer <CRON_SECRET>` (401 sem ele). Agendadas no `vercel.json`. Respondem o relatório do job em JSON (`no-store`), com **500 quando houve falha que rodar de novo resolve**.
+
+| Método | Caminho | Quando | O que faz |
+| --- | --- | --- | --- |
+| GET | `/tarefas/alertas-de-acoes` | dia útil, 22:00 UTC (19h em São Paulo) | `{ bolsa, alertas }`: varre a bolsa e avisa quem tem ação entrando na faixa (ver "Job diário") |
+| GET | `/tarefas/abrir-check-ins` | dia 1, 03:30 UTC | o job mensal (ver "Job mensal") |
+
 ## Formato de erro
 
 Todo erro, de qualquer rota:
@@ -292,6 +322,8 @@ O cliente decide pelo `code` (estável) e mostra a `message` (pt-BR, pronta pra 
 
 ## Job mensal — abrir check-ins
 
+Em produção: a Vercel Cron, por `GET /api/v1/tarefas/abrir-check-ins` (`vercel.json`, só com `CRON_SECRET`). Na mão:
+
 ```bash
 yarn job:abrir-check-ins                      # desenvolvimento (tsx)
 node dist/main/jobs/abrir-check-ins.js        # produção, depois do yarn build
@@ -302,6 +334,23 @@ Abre o check-in do mês que acabou pra cada pessoa **ativa e com e-mail confirma
 - **Agende depois das 03:00 UTC do dia 1** (ex.: `30 3 1 * *` = 00:30 em São Paulo). Antes disso ainda é o último dia do mês em Brasília e ele abriria o mês retrasado.
 - **Idempotente**: o envio é reservado (compare-and-set) antes de mandar e desfeito se falhar. Rodar de novo — inclusive em paralelo, ou depois de `falhas > 0` — não duplica check-in nem e-mail.
 - Com `PERSISTENCIA=memoria` roda num banco vazio: só serve com Postgres.
+
+## Job diário — alerta de ações
+
+Em produção: a Vercel Cron, por `GET /api/v1/tarefas/alertas-de-acoes` (`vercel.json`, só com `CRON_SECRET`). Na mão:
+
+```bash
+yarn job:alertas-de-acoes                     # desenvolvimento (tsx)
+node dist/main/jobs/alertas-de-acoes.js       # produção, depois do yarn build
+```
+
+1. **Varre a bolsa** (módulo `bolsa`): **1 pedido** à brapi traz o fechamento e o volume de todas as ações do dia (`/quote/list`); as com volume financeiro médio de pelo menos R$ 1 milhão (~160) entram no **rodízio dos fundamentos** — até 20 por dia, cada uma buscada de novo só depois de 30 dias. A análise de cada ação sai dos fundamentos guardados, com P/L, DY e a faixa de 52 semanas corrigidos pelo preço de hoje, e o histórico dos preços guardados. Gasto: ~21 + ~160 ≈ **180 pedidos/mês**, com teto em `ALERTAS_COTA_MENSAL`. Nas primeiras ~8 sessões o rodízio ainda está cobrindo a bolsa: só tem nota quem já foi buscado.
+2. **Avisa** (módulo `alertas`): pra cada alerta ligado de conta liberada, ativa e com e-mail confirmado, manda **um e-mail só quando alguma ação ENTRA na faixa** (estava fora na varredura anterior e não foi avisada nos últimos 7 dias).
+
+Relatório na última linha do stdout — `{ bolsa: { data, situacao, pedidos, pedidosNoMes, … }, alertas: { enviados, semNovidade, jaVistos, pulados, falhas, … } }` — e sai com **1 se a lista da brapi não veio ou algum e-mail falhou**. Sem pregão (fim de semana, feriado: ≥ 90% dos fechamentos iguais aos da sessão anterior), sem token ou sem cota não é falha.
+
+- **Idempotente**: a varredura conclui uma vez por dia, e cada alerta é reservado (compare-and-set) antes do e-mail e liberado se ele falhar. Rodar de novo no mesmo dia não pede nada à brapi nem repete e-mail.
+- Guarda 120 dias de fechamento (`bolsa_cotacoes`); o resto é apagado na própria varredura.
 
 ## Motor sincronizado
 
