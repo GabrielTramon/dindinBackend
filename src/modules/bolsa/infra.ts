@@ -1,14 +1,18 @@
+import type { Router } from 'express';
 import type { Clock } from '../../shared/application/ports';
 import { AtualizarBolsaUseCase, type AtualizarBolsaConfig } from './application/atualizar-bolsa.use-case';
+import { ListarNotasDaBolsaUseCase } from './application/listar-notas.use-case';
 import type { BolsaLogger, FonteDaBolsa, FonteDeJuros } from './application/ports';
 import type { BolsaRepository } from './domain/bolsa-repository';
+import { createBolsaRouter } from './infra/http/bolsa.routes';
 
 /*
   Adaptadores e montagem do módulo. Só o main (composição) importa daqui;
   outros módulos importam os contratos de ./index.
 
-  O módulo não tem rota: quem roda a varredura é o job do alerta de ações
-  (main/jobs), e quem lê as análises é o módulo alertas, pelo repositório.
+  Quem roda a varredura é o job do alerta de ações (main/jobs), e quem lê as
+  análises é o módulo alertas, pelo repositório. A única rota é pública e só
+  lê: GET /bolsa/notas, o filtro da calculadora (createNotasDaBolsaModule).
   As fontes são escolha do main: a brapi e o Banco Central de verdade, nenhuma
   (sem BRAPI_TOKEN) ou, nos testes e no e2e, os dublês em memória.
 */
@@ -42,4 +46,9 @@ export function createBolsaModule(deps: BolsaModuleDeps): BolsaModule {
   return {
     atualizar: new AtualizarBolsaUseCase(deps.bolsa, deps.fonte, deps.fonteDeJuros, deps.logger ?? noConsole, deps.clock, deps.config),
   };
+}
+
+/** a rota pública do filtro da calculadora: só lê o que a varredura gravou */
+export function createNotasDaBolsaModule(deps: { bolsa: BolsaRepository }): { router: Router } {
+  return { router: createBolsaRouter({ listarNotas: new ListarNotasDaBolsaUseCase(deps.bolsa) }) };
 }

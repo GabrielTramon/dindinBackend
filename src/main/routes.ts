@@ -1,5 +1,6 @@
 import type { Router } from 'express';
 import { createAlertasModule } from '../modules/alertas/infra';
+import { createNotasDaBolsaModule } from '../modules/bolsa/infra';
 import { createCategoriasModule } from '../modules/categorias/infra';
 import { createCheckInsModule } from '../modules/check-ins/infra';
 import { createDividasModule } from '../modules/dividas/infra';
@@ -111,6 +112,9 @@ export function mountModules(api: Router, container: Container): void {
       config: { appUrl: config.appUrl },
     }).router,
   );
+
+  // o filtro da calculadora de ações: as notas da última varredura, pública e só leitura
+  api.use(createNotasDaBolsaModule({ bolsa: r.bolsa }).router);
 
   // os jobs pelo HTTP, pra Vercel Cron: só com CRON_SECRET (sem ele, 404)
   if (config.cronSecret) api.use(createTarefasRouter(createJobs(container), config.cronSecret));

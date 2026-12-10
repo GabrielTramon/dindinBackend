@@ -1,6 +1,5 @@
-import { analisarAcao, type EntradaAnalise, type Objetivo, type PeriodoDoPreco, type Veredito } from '../../../shared/motor/analise-acao';
-import type { DadosDaAcao } from '../../../shared/motor/dados-da-acao';
-import type { AnaliseDaAcao, JurosDoDia } from '../../bolsa';
+import { analisarAcao, type Veredito } from '../../../shared/motor/analise-acao';
+import { entradaDaAnalise, type AnaliseDaAcao, type JurosDoDia } from '../../bolsa';
 import type { ConfigDoAlerta } from './alerta-de-acoes';
 
 /*
@@ -27,28 +26,8 @@ export interface NotasDoDia {
   naFaixa: AcaoNaFaixa[];
 }
 
-const ouVazio = <T>(v: T | null | undefined): T | undefined => (v === null ? undefined : v);
-
-/** Os números da ação → a entrada da calculadora, pro foco e o período escolhidos, com as réguas da renda fixa do dia. */
-export function entradaDaAnalise(dados: DadosDaAcao, objetivo: Objetivo, periodo: PeriodoDoPreco, juros: JurosDoDia): EntradaAnalise {
-  const faixa = dados.periodos[periodo];
-  return {
-    objetivo,
-    periodo,
-    bancoOuSeguradora: dados.bancoOuSeguradora ?? false,
-    precoAtual: dados.preco,
-    minima: faixa?.minima,
-    maxima: faixa?.maxima,
-    valorizacao: ouVazio(faixa?.valorizacao),
-    pl: ouVazio(dados.pl),
-    roe: ouVazio(dados.roe),
-    dividaEbitda: ouVazio(dados.dividaEbitda),
-    dy: ouVazio(dados.dy),
-    cdi: ouVazio(juros.cdi),
-    ipca: ouVazio(juros.ipca),
-    lucros: ouVazio(dados.lucros),
-  };
-}
+// a entrada da calculadora mora no módulo bolsa desde 10/12/2026 (o filtro da calculadora usa a mesma)
+export { entradaDaAnalise };
 
 export function notasDoDia(analises: readonly AnaliseDaAcao[], config: ConfigDoAlerta, juros: JurosDoDia): NotasDoDia {
   let comNota = 0;

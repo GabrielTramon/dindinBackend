@@ -70,7 +70,7 @@ export const PASSOS_DO_FLUXO = [
   'o que a Ana já tem guardado entra na meta, em potes: volta igual e o plano tira isso do que fica fora da meta',
   'investimentos: a Ana registra uma ação e um CDB, com operações e cotação; vender mais do que tem é 422 e o Bruno não enxerga nada dela',
   'índices oficiais: a Ana recebe CDI, Selic e IPCA (de um Banco Central dublê), o Bruno os mesmos do cache, e sem sessão é 401',
-  'alerta de ações: só quem está liberado usa; a Ana escolhe a faixa, a Vercel Cron (com o segredo) varre a bolsa dublê às 19h e o e-mail sai uma vez só',
+  'alerta de ações: só quem está liberado usa; a Ana escolhe a faixa, a Vercel Cron (com o segredo) varre a bolsa dublê às 19h e o e-mail sai uma vez só; o filtro da calculadora lê a mesma varredura',
   'job do dia 1 abre setembro e manda o e-mail com descadastro no fragmento; rodar de novo não duplica',
   'descadastro pelo link do e-mail: sessão não serve como token; o do e-mail vale e é idempotente',
   'GET /me/exportar traz tudo da Ana e nada do Bruno',
@@ -1417,7 +1417,7 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
   );
 
   await passo(
-    'alerta de ações: só quem está liberado usa; a Ana escolhe a faixa, a Vercel Cron (com o segredo) varre a bolsa dublê às 19h e o e-mail sai uma vez só',
+    'alerta de ações: só quem está liberado usa; a Ana escolhe a faixa, a Vercel Cron (com o segredo) varre a bolsa dublê às 19h e o e-mail sai uma vez só; o filtro da calculadora lê a mesma varredura',
     async () => {
       const ESCOLHA = { notaMinima: 60, notaMaxima: 100, objetivo: 'dividendos', periodo: '1a', ativo: true };
       await api.chamar('anonimo', 'get', '/alertas/acoes', { status: 401 });
@@ -1475,6 +1475,13 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
       const tela = await api.chamar('ana', 'get', '/alertas/acoes', { sessao: ana.sessao, status: 200 });
       expect(tela.body.varredura).toMatchObject({ data: '2026-09-17', cdi: 14.9, ipca: 4.46, comNota: 2 });
       expect(tela.body.varredura.naFaixa.map((a: { codigo: string }) => a.codigo)).toEqual(['BOAS3']);
+
+      // o filtro da calculadora lê a mesma varredura, sem sessão: a mesma nota, só código, nome, nota e DY
+      const filtro = await api.chamar('anonimo', 'get', '/bolsa/notas?objetivo=dividendos&periodo=1a', { status: 200 });
+      expect(filtro.body).toMatchObject({ data: '2026-09-17', cdi: 14.9, ipca: 4.46 });
+      expect(filtro.body.acoes.map((a: { codigo: string }) => a.codigo)).toEqual(['BOAS3', 'CARA3']);
+      expect(filtro.body.acoes[0]).toEqual({ codigo: 'BOAS3', nome: tela.body.varredura.naFaixa[0].nome, nota: tela.body.varredura.naFaixa[0].nota, dy: 9 });
+      await api.chamar('anonimo', 'get', '/bolsa/notas?periodo=10a', { status: 400 });
     },
   );
 
