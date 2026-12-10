@@ -16,6 +16,13 @@
   o plano gratuito da brapi só dá 3 meses de histórico. Os números chegam como
   a calculadora usa: porcentagem em pontos (18 = 18%), arredondados.
 
+  Os períodos de anos (5 anos, 10 anos e "tudo", desde o primeiro pregão que a
+  fonte tem) vêm de um SEGUNDO pedido, a série semanal mais longa que o plano
+  aceita (FORMAS_DO_HISTORICO). Em 10/12/2026 a chave do dono aceitava a série
+  desde 2000; no plano gratuito ele é recusado, e os períodos de anos ficam
+  vazios. dadosDaBrapi recebe essas velas à parte: o alerta do backend não
+  faz esse pedido e continua só com 30 dias, 3 meses e 1 ano.
+
   O lucro ao longo dos anos (a DRE anual e a trimestral) vai na forma mais
   completa do pedido. Em 10/12/2026 o plano da chave do dono aceitava, mas
   pode ser recurso de período de teste: se a brapi passar a recusar, a busca
@@ -24,15 +31,20 @@
   Não importa nada do site (nem @/lib, nem next).
 */
 
-import type { HistoricoDoLucro } from "./analise-acao";
+import type { HistoricoDoLucro, PeriodoDoPreco } from "./analise-acao";
 
-export type PeriodoDaFaixa = "30d" | "3m" | "1a";
+export type PeriodoDaFaixa = PeriodoDoPreco;
 
 export interface FaixaDoPeriodo {
   minima: number;
   maxima: number;
-  /** quanto o preço andou no período, em % (já conta os proventos pagos nele) */
+  /**
+   * quanto o preço andou no período, em % (já conta os proventos pagos nele);
+   * nos períodos de anos (5a, 10a, tudo), a média ao ano
+   */
   valorizacao: number | null;
+  /** nos períodos de anos: o primeiro pregão da faixa ("AAAA-MM-DD"), o "desde" do "tudo" */
+  desde?: string;
 }
 
 export interface DadosDaAcao {
@@ -75,7 +87,7 @@ interface LinhaDaDre {
   netIncome?: number | null;
 }
 
-interface VelaDaBrapi {
+export interface VelaDaBrapi {
   date?: number | null;
   high?: number | null;
   low?: number | null;
@@ -114,6 +126,11 @@ const DIA = 86_400_000;
 /** a janela começa com até uma semana de folga (feriado, ação que não negociou) */
 const FOLGA_DA_JANELA = 7 * DIA;
 const JANELA: Record<"30d" | "3m", number> = { "30d": 30 * DIA, "3m": 91 * DIA };
+const ANO = 365.25 * DIA;
+/** os períodos de anos com começo fixo; o "tudo" começa na primeira vela */
+const ANOS_DA_JANELA: Record<"5a" | "10a", number> = { "5a": 5, "10a": 10 };
+/** nas velas semanais (ou mensais), a primeira pode começar até um mês depois do início da janela */
+const FOLGA_DOS_ANOS = 31 * DIA;
 
 function numero(valor: unknown): number | null {
   return typeof valor === "number" && Number.isFinite(valor) ? valor : null;
@@ -125,25 +142,72 @@ function arredondar(valor: number, casas: number): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
-function faixaDasVelas(velas: readonly VelaDaBrapi[], preco: number, desde: number): FaixaDoPeriodo | null {
-  const janela = velas
+/** as velas com data de `desde` (ms) em diante, da mais antiga pra mais nova */
+function velasDesde(velas: readonly VelaDaBrapi[], desde: number): VelaDaBrapi[] {
+  return velas
     .filter((v) => numero(v.date) !== null && (v.date as number) * 1000 >= desde)
     .sort((a, b) => (a.date as number) - (b.date as number));
+}
+
+/** a mínima e a máxima das velas, com o preço de agora dentro (a vela de hoje pode ainda não ter chegado) */
+function extremos(janela: readonly VelaDaBrapi[], preco: number): { minima: number; maxima: number } | null {
+  // reduce, não Math.min(...): a série de anos tem mais de mil velas
+  let minima = preco;
+  let maxima = preco;
+  let achou = false;
+  for (const v of janela) {
+    const baixa = numero(v.low) ?? numero(v.close);
+    const alta = numero(v.high) ?? numero(v.close);
+    if (baixa !== null && baixa > 0) {
+      minima = Math.min(minima, baixa);
+      achou = true;
+    }
+    if (alta !== null && alta > 0) maxima = Math.max(maxima, alta);
+  }
+  return achou ? { minima: arredondar(minima, 2), maxima: arredondar(maxima, 2) } : null;
+}
+
+/** o fechamento ajustado (proventos e desdobramentos) conversa com o preço de hoje */
+function baseDaValorizacao(primeira: VelaDaBrapi): number | null {
+  const base = numero(primeira.adjustedClose) ?? numero(primeira.close);
+  return base !== null && base > 0 ? base : null;
+}
+
+function faixaDasVelas(velas: readonly VelaDaBrapi[], preco: number, desde: number): FaixaDoPeriodo | null {
+  const janela = velasDesde(velas, desde);
   const primeira = janela[0];
   // histórico que começa bem depois do início do período não cobre o período
   if (!primeira || (primeira.date as number) * 1000 > desde + FOLGA_DA_JANELA) return null;
+  const faixa = extremos(janela, preco);
+  if (!faixa) return null;
+  const base = baseDaValorizacao(primeira);
+  return { ...faixa, valorizacao: base === null ? null : arredondar((preco / base - 1) * 100, 1) };
+}
 
-  const minimas = janela.map((v) => numero(v.low) ?? numero(v.close)).filter((n): n is number => n !== null && n > 0);
-  const maximas = janela.map((v) => numero(v.high) ?? numero(v.close)).filter((n): n is number => n !== null && n > 0);
-  if (minimas.length === 0 || maximas.length === 0) return null;
+/** menos que isso de série não dá média ao ano que preste (o "tudo" de quem estreou na bolsa há meses) */
+const ANOS_MINIMOS_DA_SERIE = 1;
 
-  // o fechamento ajustado (proventos e desdobramentos) conversa com o preço de hoje
-  const base = numero(primeira.adjustedClose) ?? numero(primeira.close);
+/**
+ * Um período de anos: a mínima e a máxima de todas as velas da janela e a
+ * valorização média ao ano, do primeiro fechamento ajustado até o preço de
+ * agora. `anos` null = "tudo", desde a primeira vela.
+ */
+function faixaDeAnos(velas: readonly VelaDaBrapi[], preco: number, agora: number, anos: number | null): FaixaDoPeriodo | null {
+  const desde = anos === null ? -Infinity : agora - anos * ANO;
+  const janela = velasDesde(velas, desde);
+  const primeira = janela[0];
+  if (!primeira) return null;
+  const inicio = (primeira.date as number) * 1000;
+  if (anos !== null && inicio > desde + FOLGA_DOS_ANOS) return null;
+  const duracao = (agora - inicio) / ANO;
+  if (duracao < ANOS_MINIMOS_DA_SERIE) return null;
+  const faixa = extremos(janela, preco);
+  if (!faixa) return null;
+  const base = baseDaValorizacao(primeira);
   return {
-    // o preço de agora entra na faixa: a vela de hoje pode ainda não ter chegado
-    minima: arredondar(Math.min(...minimas, preco), 2),
-    maxima: arredondar(Math.max(...maximas, preco), 2),
-    valorizacao: base !== null && base > 0 ? arredondar((preco / base - 1) * 100, 1) : null,
+    ...faixa,
+    valorizacao: base === null ? null : arredondar(((preco / base) ** (1 / duracao) - 1) * 100, 1),
+    desde: new Date(inicio).toISOString().slice(0, 10),
   };
 }
 
@@ -247,8 +311,17 @@ function diasEntre(de: string, ate: string): number {
   return (Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / DIA;
 }
 
-/** A resposta da brapi → os números da calculadora; null se nem preço veio. */
-export function dadosDaBrapi(acao: AcaoDaBrapi, codigo: string, agora: Date): DadosDaAcao | null {
+/**
+ * A resposta da brapi → os números da calculadora; null se nem preço veio.
+ * `velasDosAnos`: a série longa do segundo pedido (FORMAS_DO_HISTORICO), que
+ * dá os períodos de anos; sem ela, eles ficam de fora.
+ */
+export function dadosDaBrapi(
+  acao: AcaoDaBrapi,
+  codigo: string,
+  agora: Date,
+  velasDosAnos?: readonly VelaDaBrapi[] | null,
+): DadosDaAcao | null {
   const preco = numero(acao.regularMarketPrice);
   if (preco === null || preco <= 0) return null;
 
@@ -260,6 +333,14 @@ export function dadosDaBrapi(acao: AcaoDaBrapi, codigo: string, agora: Date): Da
   }
   const ano = faixaDoAno(acao, preco);
   if (ano) periodos["1a"] = ano;
+  if (velasDosAnos && velasDosAnos.length > 0) {
+    for (const p of ["5a", "10a"] as const) {
+      const faixa = faixaDeAnos(velasDosAnos, preco, agora.getTime(), ANOS_DA_JANELA[p]);
+      if (faixa) periodos[p] = faixa;
+    }
+    const tudo = faixaDeAnos(velasDosAnos, preco, agora.getTime(), null);
+    if (tudo) periodos.tudo = tudo;
+  }
 
   const roe = numero(acao.financialData?.returnOnEquity);
   const dy = numero(acao.defaultKeyStatistics?.dividendYield);
@@ -288,6 +369,14 @@ const MODULOS = "modules=summaryProfile,defaultKeyStatistics,financialData";
 /** os mesmos módulos + a DRE anual e a trimestral (o lucro ao longo dos anos) */
 const MODULOS_COM_LUCRO = `${MODULOS},incomeStatementHistory,incomeStatementHistoryQuarterly`;
 const HISTORICO = "range=3mo&interval=1d";
+
+/**
+ * O segundo pedido, só com as velas: a série semanal mais longa que o plano
+ * aceita (a primeira dá os períodos de anos e o gráfico de todos; a de 1 ano,
+ * de planos que param nele, só o gráfico de 1 ano). O plano recusando as
+ * duas, a busca segue sem elas.
+ */
+export const FORMAS_DO_HISTORICO: readonly string[] = ["range=max&interval=1wk", "range=1y&interval=1wk"];
 
 /** da mais completa pra mais simples: o plano que recusar uma parte cai pra próxima */
 export const FORMAS_DO_PEDIDO: readonly string[] = [

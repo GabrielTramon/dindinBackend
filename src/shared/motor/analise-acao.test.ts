@@ -13,6 +13,9 @@ import {
   lucroNaNota,
   motivoSemLucro,
   pontosDaDivida,
+  PERIODOS_DE_ANOS,
+  PERIODOS_DO_PRECO,
+  REGUA,
   pontosDaTendencia,
   pontosDoDesconto,
   pontosDoDY,
@@ -293,6 +296,19 @@ describe("saúde", () => {
     expect(pontosDaTendencia(10, "3m")).toBe(12.5);
     expect(pontosDaTendencia(5, "30d")).toBe(12.5);
     expect(pontosDaTendencia(-5, "30d")).toBe(0);
+  });
+
+  it("nos períodos de anos a valorização é ao ano, na régua de ±15% ao ano", () => {
+    for (const p of ["5a", "10a", "tudo"] as const) {
+      expect(PERIODOS_DE_ANOS.has(p)).toBe(true);
+      expect(pontosDaTendencia(15, p)).toBe(12.5);
+      expect(pontosDaTendencia(0, p)).toBe(6.25);
+      expect(pontosDaTendencia(-15, p)).toBe(0);
+      expect(pontosDaTendencia(7.5, p)).toBeCloseTo(9.375, 9);
+    }
+    expect([...PERIODOS_DE_ANOS].sort()).toEqual(["10a", "5a", "tudo"]);
+    // toda escolha de período tem régua
+    expect(PERIODOS_DO_PRECO.every((p) => REGUA.tendencia[p] > 0)).toBe(true);
   });
 });
 

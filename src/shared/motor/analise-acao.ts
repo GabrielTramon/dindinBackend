@@ -34,12 +34,19 @@
   SOBE o P/L, só freia. Sem histórico, o P/L vale como está e a tela avisa.
   Ver lucroNaNota.
 
+  Os períodos de anos (pedido do dono, 10/12/2026: "10 anos e toda a
+  história"): além de 30 dias, 3 meses e 1 ano, o preço pode ser olhado em 5
+  anos, 10 anos ou desde o primeiro pregão que a fonte tem ("tudo"). Neles a
+  valorização é a MÉDIA AO ANO, não o total: o "tudo" de uma empresa tem 26
+  anos e o de outra, 4, e só a média ao ano compara as duas. Ver
+  PERIODOS_DE_ANOS e REGUA.tendencia.
+
   Não importa nada do site (nem @/lib, nem next): o motor do backend não tem
   nenhum dos dois.
 */
 
 export type Objetivo = "dividendos" | "valorizacao";
-export type PeriodoDoPreco = "30d" | "3m" | "1a";
+export type PeriodoDoPreco = "30d" | "3m" | "1a" | "5a" | "10a" | "tudo";
 export type ChavePilar = "desconto" | "preco" | "eficiencia" | "saude";
 export type Veredito = "evitar" | "aguardar" | "boa";
 
@@ -51,7 +58,7 @@ export interface EntradaAnalise {
   precoAtual?: number;
   minima?: number;
   maxima?: number;
-  /** quanto o preço subiu (ou caiu, negativo) no período, em % */
+  /** quanto o preço subiu (ou caiu, negativo) no período, em %; nos períodos de anos, a média AO ANO */
   valorizacao?: number;
   pl?: number;
   /** em % */
@@ -98,6 +105,12 @@ export interface LucroNaNota {
 export type CampoAnalise = "precoAtual" | "minima" | "maxima" | "valorizacao" | "pl" | "roe" | "dividaEbitda" | "dy";
 /** os campos da renda fixa: não são da ação (a busca e o "Limpar" não mexem neles) */
 export type CampoDaRegua = "cdi" | "ipca";
+
+/** do mais curto pro mais longo, como toda escolha de período do site */
+export const PERIODOS_DO_PRECO: readonly PeriodoDoPreco[] = ["30d", "3m", "1a", "5a", "10a", "tudo"];
+
+/** os períodos de anos: a valorização deles é a média ao ano (ver o cabeçalho) */
+export const PERIODOS_DE_ANOS: ReadonlySet<PeriodoDoPreco> = new Set(["5a", "10a", "tudo"]);
 
 export const REGUA = {
   /** cada um dos 4 pilares vale isto; a nota vai de 0 a 100 */
@@ -149,8 +162,13 @@ export const REGUA = {
    * Tendência (foco em valorização): a valorização do período numa régua do
    * tamanho do período. Subir 10% em 30 dias é muito mais que subir 10% em um
    * ano. Com +escala, metade cheia; com −escala, zero; parado, a metade da metade.
+   *
+   * Nos períodos de anos a valorização é a média ao ano, e a régua, ±15% ao
+   * ano: subir 15% ao ano por 10 anos é quadruplicar, cair 15% ao ano é perder
+   * 80%. Mais estreita que a de 1 ano porque a média de muitos anos oscila
+   * menos que um ano sozinho.
    */
-  tendencia: { "30d": 5, "3m": 10, "1a": 20 } satisfies Record<PeriodoDoPreco, number>,
+  tendencia: { "30d": 5, "3m": 10, "1a": 20, "5a": 15, "10a": 15, tudo: 15 } satisfies Record<PeriodoDoPreco, number>,
   /**
    * O lucro ao longo dos anos: o de agora contra a média dos anos fechados
    * anteriores. Abaixo da média, o P/L vale a mesma proporção (lucro 30% abaixo,
@@ -310,7 +328,7 @@ export function pontosDoDY(dy: number, cheioEm: number = REGUA.dy.cheioEm): numb
   return METADE * Math.min(1, dy / cheioEm);
 }
 
-/** Valorização do período (em %) → 0 a 12,5 (a outra metade, no foco em valorização). */
+/** Valorização do período (em %; nos períodos de anos, ao ano) → 0 a 12,5 (a outra metade, no foco em valorização). */
 export function pontosDaTendencia(valorizacao: number, periodo: PeriodoDoPreco): number {
   const escala = REGUA.tendencia[periodo];
   return METADE * limitar((valorizacao + escala) / (2 * escala), 0, 1);

@@ -26,10 +26,14 @@ const NOME_DO_OBJETIVO: Record<ConfigDoAlerta['objetivo'], string> = {
   valorizacao: 'foco em valorização',
 };
 
+// o alerta só aceita 30 dias, 3 meses e 1 ano (PERIODOS); os de anos estão aqui pelo tipo do motor
 const NOME_DO_PERIODO: Record<ConfigDoAlerta['periodo'], string> = {
   '30d': 'preço de 30 dias',
   '3m': 'preço de 3 meses',
   '1a': 'preço de 1 ano',
+  '5a': 'preço de 5 anos',
+  '10a': 'preço de 10 anos',
+  tudo: 'preço de toda a história',
 };
 
 export interface EmailAcoesNaFaixaInput {

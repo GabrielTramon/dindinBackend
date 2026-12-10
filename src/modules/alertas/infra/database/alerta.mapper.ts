@@ -16,7 +16,14 @@ import { AlertaDeAcoes } from '../../domain/alerta-de-acoes';
   - avisados_em: JSONB { código: "AAAA-MM-DD" }.
 */
 
-const PERIODO_TO_DB: Record<PeriodoDoPreco, PeriodoDb> = { '30d': 'TRINTA_DIAS', '3m': 'TRES_MESES', '1a': 'UM_ANO' };
+// só os períodos do alerta (PERIODOS): os de anos do motor (5a, 10a, tudo) não chegam aqui, a entidade recusa antes
+const PERIODO_TO_DB: Partial<Record<PeriodoDoPreco, PeriodoDb>> = { '30d': 'TRINTA_DIAS', '3m': 'TRES_MESES', '1a': 'UM_ANO' };
+
+function periodoToDb(p: PeriodoDoPreco): PeriodoDb {
+  const db = PERIODO_TO_DB[p];
+  if (!db) throw new Error(`Período fora do alerta: ${p}`);
+  return db;
+}
 const PERIODO_TO_DOMAIN: Record<PeriodoDb, PeriodoDoPreco> = { TRINTA_DIAS: '30d', TRES_MESES: '3m', UM_ANO: '1a' };
 
 export const objetivoToDb = (o: Objetivo): ObjetivoDb => o.toUpperCase() as ObjetivoDb;
@@ -46,7 +53,7 @@ export function toPersistence(alerta: AlertaDeAcoes) {
     notaMinima: s.notaMinima,
     notaMaxima: s.notaMaxima,
     objetivo: objetivoToDb(s.objetivo),
-    periodo: PERIODO_TO_DB[s.periodo],
+    periodo: periodoToDb(s.periodo),
     ativo: s.ativo,
     naFaixa: s.naFaixa,
     avisadosEm: s.avisadosEm as Prisma.InputJsonValue,

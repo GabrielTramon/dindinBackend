@@ -146,6 +146,69 @@ describe("dadosDaBrapi", () => {
     expect(dadosDaBrapi(acao({ historicalDataPrice: velas(25) }), "ABCD3", AGORA)?.periodos["30d"]).toBeDefined();
   });
 
+  describe("os períodos de anos (a série semanal do segundo pedido)", () => {
+    const ANO_S = 365.25 * DIA_S;
+    /**
+     * uma vela por semana, de `anos` atrás até hoje: o ajustado vai de `base`
+     * a 40 (o preço de agora) em linha reta; o fechamento é ele + 1, a mínima
+     * `minima` na primeira semana e a máxima 60 na do meio
+     */
+    function semanais(anos: number, { base = 10, minima = 5 } = {}) {
+      const hoje = AGORA.getTime() / 1000;
+      const n = Math.floor((anos * ANO_S) / (7 * DIA_S));
+      return Array.from({ length: n + 1 }, (_, i) => {
+        const ajustado = base + ((40 - base) * i) / n;
+        return {
+          date: hoje - (n - i) * 7 * DIA_S,
+          close: ajustado + 1,
+          adjustedClose: ajustado,
+          low: i === 0 ? minima : ajustado,
+          high: i === Math.floor(n / 2) ? 60 : ajustado + 1,
+        };
+      });
+    }
+
+    it("5 anos, 10 anos e tudo: a mínima e a máxima da janela e a valorização MÉDIA AO ANO", () => {
+      const p = dadosDaBrapi(acao(), "ABCD3", AGORA, semanais(20))!.periodos;
+      expect(Object.keys(p).sort()).toEqual(["10a", "1a", "30d", "3m", "5a", "tudo"]);
+      // de 10 a 40 em 20 anos: 4x, 7,2% ao ano
+      expect(p.tudo).toEqual({ minima: 5, maxima: 60, valorizacao: 7.2, desde: "2006-12-14" });
+      // as janelas de 5 e 10 anos começam no meio da reta: o ajustado de lá é a base
+      expect(p["10a"]?.valorizacao).toBeCloseTo((Math.pow(40 / 25, 1 / 10) - 1) * 100, 0);
+      expect(p["10a"]?.minima).toBeCloseTo(25, 0);
+      // a máxima de 60 foi há pouco mais de 10 anos: só o tudo a vê
+      expect(p["10a"]?.maxima).toBeCloseTo(41, 0);
+      expect(p["5a"]?.maxima).toBeCloseTo(41, 0);
+      // o de 1 ano continua o das 52 semanas
+      expect(p["1a"]).toEqual({ minima: 25, maxima: 45, valorizacao: 20 });
+    });
+
+    it("queda vira média ao ano negativa", () => {
+      const p = dadosDaBrapi(acao(), "ABCD3", AGORA, semanais(10, { base: 80, minima: 70 }))!.periodos;
+      // de 80 a 40 em 10 anos: -6,7% ao ano
+      expect(p["10a"]?.valorizacao).toBe(-6.7);
+      expect(p.tudo?.valorizacao).toBe(-6.7);
+    });
+
+    it("série que não cobre a janela não inventa o período; o tudo vale desde 1 ano de bolsa", () => {
+      const seis = dadosDaBrapi(acao(), "ABCD3", AGORA, semanais(6))!.periodos;
+      expect(seis["5a"]).toBeDefined();
+      expect(seis["10a"]).toBeUndefined();
+      expect(seis.tudo?.desde).toBe("2020-12-10");
+
+      // estreou na bolsa há 8 meses: nem 5 anos nem a média ao ano do tudo
+      const nova = dadosDaBrapi(acao(), "ABCD3", AGORA, semanais(0.7))!.periodos;
+      expect(nova["5a"]).toBeUndefined();
+      expect(nova.tudo).toBeUndefined();
+    });
+
+    it("sem a série (o alerta do backend, o plano gratuito), só os períodos de antes", () => {
+      for (const sem of [undefined, null, []]) {
+        expect(Object.keys(dadosDaBrapi(acao(), "ABCD3", AGORA, sem)!.periodos).sort()).toEqual(["1a", "30d", "3m"]);
+      }
+    });
+  });
+
   it("sem preço não há o que mostrar", () => {
     expect(dadosDaBrapi(acao({ regularMarketPrice: null }), "ABCD3", AGORA)).toBeNull();
     expect(dadosDaBrapi(acao({ regularMarketPrice: 0 }), "ABCD3", AGORA)).toBeNull();
