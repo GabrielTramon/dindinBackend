@@ -115,6 +115,22 @@ export function presentDadosExportados(dados: DadosExportados) {
       })),
       cotacoes: i.cotacoes.map((c) => ({ data: c.data, valor: c.valor })),
     })),
+    // os dias (naFaixa, avisadosEm, ultimaVarredura) já são "AAAA-MM-DD"
+    alertaDeAcoes:
+      dados.alertaDeAcoes === null
+        ? null
+        : {
+            notaMinima: dados.alertaDeAcoes.notaMinima,
+            notaMaxima: dados.alertaDeAcoes.notaMaxima,
+            objetivo: dados.alertaDeAcoes.objetivo,
+            periodo: dados.alertaDeAcoes.periodo,
+            ativo: dados.alertaDeAcoes.ativo,
+            naFaixa: [...dados.alertaDeAcoes.naFaixa],
+            avisadosEm: { ...dados.alertaDeAcoes.avisadosEm },
+            ultimaVarredura: dados.alertaDeAcoes.ultimaVarredura,
+            criadoEm: dados.alertaDeAcoes.criadoEm.toISOString(),
+            atualizadoEm: dados.alertaDeAcoes.atualizadoEm.toISOString(),
+          },
   };
 }
 

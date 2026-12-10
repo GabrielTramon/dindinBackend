@@ -1,6 +1,7 @@
 import type { TransactionManager } from '../../../shared/application/ports';
 import type { UseCase } from '../../../shared/application/use-case';
 import { ValidationError } from '../../../shared/domain/errors';
+import type { AlertasRepository } from '../../alertas';
 import type { CategoriasRepository } from '../../categorias';
 import type { CheckInsRepository } from '../../check-ins';
 import type { DividasRepository } from '../../dividas';
@@ -29,7 +30,7 @@ export interface ExcluirContaInput {
   Cada módulo apaga o que é dele, numa transação só, na ordem das FKs:
     gastos fixos → dívidas → perfil → categorias personalizadas → planos → metas
     → check-ins → grupos (itens antes) → investimentos (com operações e
-    cotações) → subscriber
+    cotações) → alerta de ações → subscriber
 
   - gastos antes das categorias: gastos_fixos.categoria_id é Restrict, e um gasto
     numa categoria personalizada barraria a exclusão dela;
@@ -64,6 +65,7 @@ export class ExcluirContaUseCase implements UseCase<ExcluirContaInput, void> {
     private readonly checkIns: CheckInsRepository,
     private readonly grupos: GruposRepository,
     private readonly investimentos: InvestimentosRepository,
+    private readonly alertas: AlertasRepository,
     private readonly transactions: TransactionManager,
   ) {}
 
@@ -84,6 +86,7 @@ export class ExcluirContaUseCase implements UseCase<ExcluirContaInput, void> {
       await this.checkIns.deleteAllBySubscriber(subscriberId);
       await this.grupos.deleteAllBySubscriber(subscriberId);
       await this.investimentos.deleteAllBySubscriber(subscriberId);
+      await this.alertas.deleteBySubscriber(subscriberId);
       await this.subscribers.delete(subscriberId);
     });
   }

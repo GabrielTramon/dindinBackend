@@ -1,6 +1,7 @@
 import type { Router } from 'express';
 import type { Clock, TransactionManager } from '../../shared/application/ports';
 import type { AuthMiddlewares } from '../../shared/infra/http/authentication';
+import type { AlertasRepository } from '../alertas';
 import type { CategoriasRepository } from '../categorias';
 import type { CheckInsRepository } from '../check-ins';
 import type { DividasRepository } from '../dividas';
@@ -35,6 +36,7 @@ export interface PrivacidadeModuleDeps {
   checkIns: CheckInsRepository;
   grupos: GruposRepository;
   investimentos: InvestimentosRepository;
+  alertas: AlertasRepository;
   transactions: TransactionManager;
   clock: Clock;
   /**
@@ -62,6 +64,7 @@ export function createPrivacidadeModule(deps: PrivacidadeModuleDeps): Privacidad
         deps.checkIns,
         deps.grupos,
         deps.investimentos,
+        deps.alertas,
         deps.clock,
       ),
       excluir: new ExcluirContaUseCase(
@@ -75,6 +78,7 @@ export function createPrivacidadeModule(deps: PrivacidadeModuleDeps): Privacidad
         deps.checkIns,
         deps.grupos,
         deps.investimentos,
+        deps.alertas,
         deps.transactions,
       ),
       auth: deps.auth,

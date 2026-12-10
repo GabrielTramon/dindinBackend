@@ -257,3 +257,40 @@ describe('INDICES_PROVEDOR (de onde vêm CDI, Selic e IPCA)', () => {
     expect(() => loadConfig({ ...memoria, INDICES_PROVEDOR: 'ipea' })).toThrow(/INDICES_PROVEDOR/);
   });
 });
+
+describe('alerta de ações (BRAPI_TOKEN, BOLSA_PROVEDOR, ALERTAS_*, CRON_SECRET)', () => {
+  const memoria = { PERSISTENCIA: 'memoria', JWT_SECRET: SEGREDO };
+
+  it('nada disso é obrigatório: sem as variáveis, a API sobe com o alerta desligado', () => {
+    expect(loadConfig(memoria)).toMatchObject({
+      alertas: { provider: 'nenhum', brapiToken: undefined, liberados: [], cotaMensal: 450 },
+      cronSecret: undefined,
+    });
+  });
+
+  it('com o token, a brapi — menos com NODE_ENV=test, em que a suíte nunca bate nela', () => {
+    expect(loadConfig({ ...memoria, BRAPI_TOKEN: 'tok' }).alertas.provider).toBe('brapi');
+    expect(loadConfig({ ...memoria, NODE_ENV: 'test', BRAPI_TOKEN: 'tok' }).alertas.provider).toBe('nenhum');
+    expect(loadConfig({ ...memoria, BRAPI_TOKEN: 'tok', BOLSA_PROVEDOR: 'nenhum' }).alertas.provider).toBe('nenhum');
+  });
+
+  it('BOLSA_PROVEDOR=brapi sem token é recusado, dizendo o que falta', () => {
+    expect(() => loadConfig({ ...memoria, BOLSA_PROVEDOR: 'brapi' })).toThrow(/BRAPI_TOKEN: obrigatória com BOLSA_PROVEDOR=brapi/);
+  });
+
+  it('os liberados saem normalizados como o e-mail da conta (minúsculas, sem espaço, sem repetir)', () => {
+    const c = loadConfig({ ...memoria, ALERTAS_LIBERADOS: ' Eu@Teste.dindin.dev, ,outra@teste.dindin.dev,eu@teste.dindin.dev ' });
+    expect(c.alertas.liberados).toEqual(['eu@teste.dindin.dev', 'outra@teste.dindin.dev']);
+  });
+
+  it('a cota do mês é um número inteiro positivo', () => {
+    expect(loadConfig({ ...memoria, ALERTAS_COTA_MENSAL: '300' }).alertas.cotaMensal).toBe(300);
+    expect(() => loadConfig({ ...memoria, ALERTAS_COTA_MENSAL: '0' })).toThrow(/ALERTAS_COTA_MENSAL/);
+    expect(() => loadConfig({ ...memoria, ALERTAS_COTA_MENSAL: 'mil' })).toThrow(/ALERTAS_COTA_MENSAL/);
+  });
+
+  it('CRON_SECRET curto é recusado: quem tem o segredo dispara a varredura e os e-mails', () => {
+    expect(() => loadConfig({ ...memoria, CRON_SECRET: 'curto' })).toThrow(/CRON_SECRET: precisa de pelo menos 32/);
+    expect(loadConfig({ ...memoria, CRON_SECRET: SEGREDO }).cronSecret).toBe(SEGREDO);
+  });
+});

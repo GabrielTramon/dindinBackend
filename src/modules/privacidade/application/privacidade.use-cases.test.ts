@@ -9,6 +9,7 @@ import { InMemoryCheckInsRepository } from '../../check-ins/infra';
 import { InMemoryDividasRepository } from '../../dividas/infra';
 import { InMemoryGastosFixosRepository } from '../../gastos-fixos/infra';
 import { InMemorySubscribersRepository } from '../../identidade/infra';
+import { InMemoryAlertasRepository } from '../../alertas/infra';
 import { InMemoryInvestimentosRepository } from '../../investimentos/infra';
 import { InMemoryMetasRepository } from '../../metas/infra';
 import { InMemoryGruposRepository } from '../../organizacao/infra';
@@ -58,6 +59,7 @@ function montar(
   const checkIns = new InMemoryCheckInsRepository({ subscriberExists: contaExiste });
   const grupos = new InMemoryGruposRepository();
   const investimentos = new InMemoryInvestimentosRepository();
+  const alertas = new InMemoryAlertasRepository({ subscriberExists: contaExiste });
 
   // os casos de uso recebem as versões que registram chamadas; as ligações acima usam as originais
   const usado = <T extends object>(nome: string, alvo: T): T => (log ? gravando(nome, alvo, log) : alvo);
@@ -73,6 +75,7 @@ function montar(
     checkIns,
     grupos,
     investimentos,
+    alertas,
     ids,
     clock,
     exportar: new ExportarDadosUseCase(
@@ -86,6 +89,7 @@ function montar(
       usado('checkIns', checkIns),
       usado('grupos', grupos),
       usado('investimentos', investimentos),
+      usado('alertas', alertas),
       clock,
     ),
     excluir: new ExcluirContaUseCase(
@@ -99,6 +103,7 @@ function montar(
       usado('checkIns', checkIns),
       usado('grupos', grupos),
       usado('investimentos', investimentos),
+      usado('alertas', alertas),
       transactions,
     ),
   };
@@ -148,10 +153,11 @@ describe('ExcluirContaUseCase — só em memória', () => {
       'versoesPlano.deleteAllBySubscriber',
       'metas.deleteAllBySubscriber',
       'checkIns.deleteAllBySubscriber',
-      // grupos (e os itens dentro deles) e investimentos (com operações e cotações)
-      // antes do subscriber, que é a raiz de todas as FKs
+      // grupos (e os itens dentro deles), investimentos (com operações e cotações)
+      // e o alerta antes do subscriber, que é a raiz de todas as FKs
       'grupos.deleteAllBySubscriber',
       'investimentos.deleteAllBySubscriber',
+      'alertas.deleteBySubscriber',
       'subscribers.delete',
       'run:fim',
     ]);

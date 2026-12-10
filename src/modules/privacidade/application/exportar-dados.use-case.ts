@@ -2,6 +2,7 @@ import { MAX_PAGE_LIMIT, type Page, type PageRequest } from '../../../shared/app
 import type { Clock } from '../../../shared/application/ports';
 import type { UseCase } from '../../../shared/application/use-case';
 import { NotFoundError } from '../../../shared/domain/errors';
+import type { AlertaDeAcoes, AlertasRepository } from '../../alertas';
 import type { CategoriasRepository } from '../../categorias';
 import type { CheckInsRepository } from '../../check-ins';
 import type { DividasRepository } from '../../dividas';
@@ -12,7 +13,7 @@ import type { MetasRepository } from '../../metas';
 import type { GruposRepository } from '../../organizacao';
 import type { DadosPerfil, PerfisRepository } from '../../perfil';
 import type { VersoesPlanoRepository } from '../../planos';
-import type { ComMetaExportada, DadosExportados } from './dados-exportados';
+import type { AlertaDeAcoesExportado, ComMetaExportada, DadosExportados } from './dados-exportados';
 
 export interface ExportarDadosInput {
   subscriberId: string;
@@ -49,6 +50,28 @@ async function todasAsPaginas<T>(listar: (page: PageRequest) => Promise<Page<T>>
   return itens;
 }
 
+/**
+ * Campo a campo, sem o id nem o dono (ver o cabeçalho de dados-exportados.ts).
+ * O tipo estende ConfigDoAlerta: uma escolha nova no alerta que não entre aqui
+ * não compila.
+ */
+function alertaExportado(alerta: AlertaDeAcoes | null): AlertaDeAcoesExportado | null {
+  if (alerta === null) return null;
+  const a = alerta.toSnapshot();
+  return {
+    notaMinima: a.notaMinima,
+    notaMaxima: a.notaMaxima,
+    objetivo: a.objetivo,
+    periodo: a.periodo,
+    ativo: a.ativo,
+    naFaixa: a.naFaixa,
+    avisadosEm: a.avisadosEm,
+    ultimaVarredura: a.ultimaVarredura,
+    criadoEm: a.criadoEm,
+    atualizadoEm: a.atualizadoEm,
+  };
+}
+
 /** Tudo que o dindin guarda sobre a pessoa, num objeto só (ver dados-exportados.ts). */
 export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosExportados> {
   constructor(
@@ -62,6 +85,7 @@ export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosEx
     private readonly checkIns: CheckInsRepository,
     private readonly grupos: GruposRepository,
     private readonly investimentos: InvestimentosRepository,
+    private readonly alertas: AlertasRepository,
     private readonly clock: Clock,
   ) {}
 
@@ -71,7 +95,7 @@ export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosEx
     if (!conta) throw new NotFoundError('Conta não encontrada.');
 
     // toda consulta é escopada pelo dono: dado de outra pessoa não tem como entrar
-    const [perfil, gastos, visiveis, dividas, versoes, metas, checkIns, grupos, investimentos] = await Promise.all([
+    const [perfil, gastos, visiveis, dividas, versoes, metas, checkIns, grupos, investimentos, alerta] = await Promise.all([
       this.perfis.findBySubscriberId(subscriberId),
       this.gastosFixos.listBySubscriber(subscriberId),
       this.categorias.listVisible(subscriberId),
@@ -81,6 +105,7 @@ export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosEx
       todasAsPaginas((page) => this.checkIns.list(subscriberId, page)),
       this.grupos.listBySubscriber(subscriberId),
       this.investimentos.listBySubscriber(subscriberId),
+      this.alertas.findBySubscriber(subscriberId),
     ]);
 
     const nomeDaCategoria = new Map(visiveis.map((c) => [c.id, c.nome]));
@@ -183,6 +208,7 @@ export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosEx
         })),
         cotacoes: i.cotacoes.map((c) => ({ data: c.data, valor: c.valor })),
       })),
+      alertaDeAcoes: alertaExportado(alerta),
     };
   }
 }

@@ -6,9 +6,11 @@ import { loadConfig } from '../main/config';
 import { createContainer, type Container, type Repositories } from '../main/container';
 import { createJobs } from '../main/jobs/jobs';
 import { mountModules } from '../main/routes';
+import { InMemoryFonteDaBolsa, InMemoryFonteDeJuros } from '../modules/bolsa/infra';
 import { InMemoryIndicesProvider } from '../modules/indices/infra';
 import type { BackgroundJobs } from '../shared/application/ports';
 import { CATEGORIAS } from '../shared/motor/categorias';
+import type { AcaoDaBrapi } from '../shared/motor/dados-da-acao';
 import type { ErrorLogger } from '../shared/infra/http/error-handler';
 import { FixedClock, InMemoryMailer } from '../shared/infra/in-memory/doubles';
 import { MAX_PAGE_LIMIT } from '../shared/application/pagination';
@@ -68,6 +70,7 @@ export const PASSOS_DO_FLUXO = [
   'o que a Ana já tem guardado entra na meta, em potes: volta igual e o plano tira isso do que fica fora da meta',
   'investimentos: a Ana registra uma ação e um CDB, com operações e cotação; vender mais do que tem é 422 e o Bruno não enxerga nada dela',
   'índices oficiais: a Ana recebe CDI, Selic e IPCA (de um Banco Central dublê), o Bruno os mesmos do cache, e sem sessão é 401',
+  'alerta de ações: só quem está liberado usa; a Ana escolhe a faixa, a Vercel Cron (com o segredo) varre a bolsa dublê às 19h e o e-mail sai uma vez só',
   'job do dia 1 abre setembro e manda o e-mail com descadastro no fragmento; rodar de novo não duplica',
   'descadastro pelo link do e-mail: sessão não serve como token; o do e-mail vale e é idempotente',
   'GET /me/exportar traz tudo da Ana e nada do Bruno',
@@ -83,6 +86,8 @@ export interface AmbienteE2E {
   clock: FixedClock;
   /** o Banco Central do e2e: um dublê com as séries de INDICES_PUBLICADOS_E2E (nunca o de verdade) */
   indicesProvider: InMemoryIndicesProvider;
+  /** a brapi do e2e: um dublê com a bolsa de BOLSA_E2E (nunca a de verdade) */
+  fonteDaBolsa: InMemoryFonteDaBolsa;
   /** erros 500: o fluxo termina conferindo que ficou vazio */
   errosInesperados: unknown[];
 }
@@ -104,6 +109,47 @@ export const INDICES_PUBLICADOS_E2E = {
   ],
 };
 
+/** O segredo das rotas /tarefas no e2e (a Vercel manda "Authorization: Bearer <CRON_SECRET>"). */
+export const CRON_SECRET_E2E = 'segredo-da-vercel-cron-no-e2e-0123456789';
+
+/** O fechamento de 17/09/2026, o dia do fluxo: 19h em São Paulo. */
+const FECHAMENTO_E2E = '2026-09-17T22:00:00.000Z';
+
+/** Uma ação como a brapi devolve, com 3 meses de preços até o fechamento do e2e. */
+function acaoNaBrapiE2E(codigo: string, preco: number, f: { pl: number; dy: number; roe: number }): AcaoDaBrapi {
+  const fim = Math.floor(new Date(FECHAMENTO_E2E).getTime() / 1000);
+  return {
+    symbol: codigo,
+    longName: `Empresa ${codigo}`,
+    regularMarketPrice: preco,
+    fiftyTwoWeekLow: preco * 0.75,
+    fiftyTwoWeekHigh: preco * 1.4,
+    priceEarnings: f.pl,
+    historicalDataPrice: Array.from({ length: 92 }, (_, i) => {
+      const close = preco + ((91 - i) % 4) - 1.5;
+      return { date: fim - (91 - i) * 86_400, low: close - 0.5, high: close + 0.5, close, adjustedClose: close };
+    }),
+    summaryProfile: { industry: 'Utilities' },
+    defaultKeyStatistics: { trailingPE: f.pl, dividendYield: f.dy, '52WeekChange': 0.1 },
+    financialData: { returnOnEquity: f.roe, totalDebt: 100, totalCash: 50, ebitda: 100 },
+  };
+}
+
+/**
+ * A bolsa dublê: duas ações líquidas (R$ 2 milhões por dia), uma barata e que
+ * paga bem (entra na faixa) e uma cara que não paga nada (fica fora).
+ */
+export const BOLSA_E2E = {
+  lista: [
+    { codigo: 'BOAS3', nome: 'Boas', fechamento: 20, volume: 100_000 },
+    { codigo: 'CARA3', nome: 'Cara', fechamento: 50, volume: 40_000 },
+  ],
+  acoes: {
+    BOAS3: acaoNaBrapiE2E('BOAS3', 20, { pl: 6, dy: 0.09, roe: 0.22 }),
+    CARA3: acaoNaBrapiE2E('CARA3', 50, { pl: 60, dy: 0, roe: 0.02 }),
+  },
+};
+
 /** Monta a API como o server.ts monta, com as variáveis de `env` por cima das de teste. */
 export function montarAmbiente(env: Record<string, string> = {}): AmbienteE2E {
   const config = loadConfig({
@@ -113,13 +159,19 @@ export function montarAmbiente(env: Record<string, string> = {}): AmbienteE2E {
     APP_URL: APP_URL_E2E,
     CORS_ORIGIN: APP_URL_E2E,
     LOG_REQUESTS: 'false',
+    // o alerta de ações: só a Ana (o e-mail como ela digita no cadastro), e as rotas /tarefas ligadas
+    ALERTAS_LIBERADOS: 'ana.souza@exemplo.com',
+    CRON_SECRET: CRON_SECRET_E2E,
     ...env,
   });
   const mailer = new InMemoryMailer();
   const clock = new FixedClock('2026-09-17T12:00:00.000Z');
   // a suíte nunca bate no Banco Central de verdade: a fonte dos índices é um dublê, trocado no container
   const indicesProvider = new InMemoryIndicesProvider(INDICES_PUBLICADOS_E2E);
-  const container = createContainer(config, { mailer, clock, indicesProvider });
+  // nem a brapi: a bolsa é outro dublê; os juros da régua, o CDI e o IPCA de 12 meses "do dia"
+  const fonteDaBolsa = new InMemoryFonteDaBolsa(BOLSA_E2E.lista, BOLSA_E2E.acoes);
+  const fonteDeJuros = new InMemoryFonteDeJuros({ cdi: 14.9, ipca: 4.46 });
+  const container = createContainer(config, { mailer, clock, indicesProvider, fonteDaBolsa, fonteDeJuros });
 
   const errosInesperados: unknown[] = [];
   const errorLogger: ErrorLogger = { error: (_mensagem, contexto) => errosInesperados.push(contexto) };
@@ -131,7 +183,7 @@ export function montarAmbiente(env: Record<string, string> = {}): AmbienteE2E {
     readiness: container.readiness,
     errorLogger,
   });
-  return { container, app, mailer, clock, indicesProvider, errosInesperados };
+  return { container, app, mailer, clock, indicesProvider, fonteDaBolsa, errosInesperados };
 }
 
 // ── o perfil como o onboarding do frontend manda ─────────────────────────────
@@ -1361,6 +1413,68 @@ export async function executarFluxoCompleto(amb: AmbienteE2E): Promise<Resultado
 
       const noFuturo = await api.chamar('ana', 'get', '/indices?desde=2026-09-18', { sessao: ana.sessao, status: 400 });
       expect(noFuturo.body.error.details).toEqual({ desde: 'A data não pode ser depois de hoje' });
+    },
+  );
+
+  await passo(
+    'alerta de ações: só quem está liberado usa; a Ana escolhe a faixa, a Vercel Cron (com o segredo) varre a bolsa dublê às 19h e o e-mail sai uma vez só',
+    async () => {
+      const ESCOLHA = { notaMinima: 60, notaMaxima: 100, objetivo: 'dividendos', periodo: '1a', ativo: true };
+      await api.chamar('anonimo', 'get', '/alertas/acoes', { status: 401 });
+      // o Bruno não está em ALERTAS_LIBERADOS: nem lê, nem grava
+      await api.chamar('bruno', 'get', '/alertas/acoes', { sessao: bruno.sessao, status: 403 });
+      await api.chamar('bruno', 'put', '/alertas/acoes', { sessao: bruno.sessao, corpo: ESCOLHA, status: 403 });
+
+      const padrao = await api.chamar('ana', 'get', '/alertas/acoes', { sessao: ana.sessao, status: 200 });
+      expect(padrao.body).toEqual({
+        alerta: { notaMinima: 65, notaMaxima: 100, objetivo: 'dividendos', periodo: '1a', ativo: true, salvo: false },
+        varredura: null,
+      });
+      const salvo = await api.chamar('ana', 'put', '/alertas/acoes', { sessao: ana.sessao, corpo: ESCOLHA, status: 200 });
+      expect(salvo.body.alerta).toEqual({ ...ESCOLHA, salvo: true });
+
+      // a tarefa sem o segredo (ou com uma sessão no lugar dele) não roda nem pede nada à brapi
+      await api.chamar('anonimo', 'get', '/tarefas/alertas-de-acoes', { status: 401 });
+      await api.chamar('ana', 'get', '/tarefas/alertas-de-acoes', { sessao: ana.sessao, status: 401 });
+      expect(amb.fonteDaBolsa.pedidos).toEqual([]);
+
+      // 19h em São Paulo: a Vercel Cron chama
+      clock.set(FECHAMENTO_E2E);
+      const antes = mailer.sent.length;
+      const rodou = await api.chamar('anonimo', 'get', '/tarefas/alertas-de-acoes', { sessao: CRON_SECRET_E2E, status: 200 });
+      expect(rodou.headers['cache-control']).toBe('no-store');
+      expect(rodou.body).toEqual({
+        bolsa: {
+          data: '2026-09-17',
+          situacao: 'feita',
+          pedidos: 3,
+          pedidosNoMes: 3,
+          acoesNaLista: 2,
+          universo: 2,
+          fundamentosBuscados: 2,
+          fundamentosFalharam: 0,
+          analises: 2,
+          juros: { cdi: 14.9, ipca: 4.46 },
+        },
+        alertas: { data: '2026-09-17', varreduraDeHoje: true, alertas: 1, enviados: 1, semNovidade: 0, jaVistos: 0, pulados: 0, falhas: 0 },
+      });
+      const enviados = mailer.sent.slice(antes);
+      expect(enviados.map((m) => m.to)).toEqual([ana.email]);
+      expect(enviados[0]!.subject).toBe('BOAS3 entrou na sua faixa de nota');
+      expect(enviados[0]!.text).toContain(`${APP_URL_E2E}/conta/alertas`);
+      expect(enviados[0]!.text).not.toContain('CARA3');
+
+      // de novo no mesmo dia (a Vercel repetiu): nada de pedido nem de e-mail novo
+      const denovo = await api.chamar('anonimo', 'get', '/tarefas/alertas-de-acoes', { sessao: CRON_SECRET_E2E, status: 200 });
+      expect(denovo.body.bolsa).toMatchObject({ situacao: 'ja-feita', pedidos: 0, pedidosNoMes: 3 });
+      expect(denovo.body.alertas).toMatchObject({ enviados: 0, jaVistos: 1 });
+      expect(mailer.sent.length).toBe(antes + 1);
+      expect(amb.fonteDaBolsa.pedidos).toEqual(['lista', 'BOAS3', 'CARA3']);
+
+      // a tela mostra a varredura do dia: as duas com nota, só a boa na faixa
+      const tela = await api.chamar('ana', 'get', '/alertas/acoes', { sessao: ana.sessao, status: 200 });
+      expect(tela.body.varredura).toMatchObject({ data: '2026-09-17', cdi: 14.9, ipca: 4.46, comNota: 2 });
+      expect(tela.body.varredura.naFaixa.map((a: { codigo: string }) => a.codigo)).toEqual(['BOAS3']);
     },
   );
 

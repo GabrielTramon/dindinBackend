@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    { "path": "/api/v1/tarefas/alertas-de-acoes", "schedule": "0 22 * * 1-5" },
+    { "path": "/api/v1/tarefas/abrir-check-ins", "schedule": "30 3 1 * *" }
+  ]
+}

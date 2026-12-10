@@ -5,6 +5,8 @@ import { createJobs } from './jobs';
 
 /*
   Job do dia 1: `yarn job:abrir-check-ins` (ou `node dist/main/jobs/abrir-check-ins.js`).
+  Em produção quem chama é a Vercel Cron, por GET /api/v1/tarefas/abrir-check-ins
+  (vercel.json, só com CRON_SECRET); este CLI é o mesmo job, pra rodar na mão.
 
   Abre o check-in do mês que acabou pra cada pessoa ativa e com e-mail
   confirmado, e manda a pergunta. Imprime o relatório em JSON numa linha no

@@ -64,6 +64,7 @@ model Subscriber {
   checkIns      CheckIn[]
   grupos        Grupo[]
   investimentos Investimento[]
+  alertaDeAcoes AlertaDeAcoes?
 
   @@map("subscribers")
 }
@@ -578,4 +579,121 @@ model IndiceEconomico {
 
   @@id([serie, data])
   @@map("indices_economicos")
+}
+
+// ----------------------------------------------------------------------------
+// Bolsa — os números públicos das ações da B3, pro alerta de ações
+//
+// Fonte: brapi.dev, cujo plano gratuito dá 1.000 pedidos por mês. Por isso a
+// conta é feita AQUI, uma vez por dia útil, e guardada: um pedido traz o
+// fechamento de todas as ações (bolsa_cotacoes), e os fundamentos de cada ação
+// (bolsa_fundamentos) são buscados num rodízio, cada um uma vez por mês. Com
+// os dois, a análise do dia de cada ação (bolsa_analises) é o que a
+// calculadora de análise de ações preencheria hoje.
+//
+// Dado público, de ninguém: sem FK pra subscriber, fora da exportação LGPD e
+// da exclusão de conta.
+// ----------------------------------------------------------------------------
+
+model CotacaoDaBolsa {
+  codigo             String
+  /// o pregão
+  data               DateTime @db.Date
+  fechamento         Decimal  @db.Decimal(18, 6)
+  /// nulas no dia que veio só da lista (ela só traz o fechamento)
+  minima             Decimal? @db.Decimal(18, 6)
+  maxima             Decimal? @db.Decimal(18, 6)
+  /// o fechamento corrigido por proventos e desdobramentos, como a brapi mandou na busca da ação
+  fechamentoAjustado Decimal? @map("fechamento_ajustado") @db.Decimal(18, 6)
+  /// quantidade de ações negociadas no dia
+  volume             BigInt?
+
+  @@id([codigo, data])
+  @@index([data])
+  @@map("bolsa_cotacoes")
+}
+
+model FundamentosDaBolsa {
+  codigo    String   @id
+  /// a resposta da brapi pra ação, sem as velas (que vão pra bolsa_cotacoes)
+  acao      Json
+  buscadoEm DateTime @map("buscado_em")
+
+  @@map("bolsa_fundamentos")
+}
+
+model AnaliseDaBolsa {
+  codigo String   @id
+  /// o pregão da análise: todas as linhas são da última varredura concluída
+  data   DateTime @db.Date
+  /// os números que a calculadora preencheria (DadosDaAcao do motor)
+  dados  Json
+
+  @@map("bolsa_analises")
+}
+
+model VarreduraDaBolsa {
+  /// o dia útil da varredura
+  data        DateTime  @id @db.Date
+  /// pedidos feitos à brapi nesse dia (a cota é por mês)
+  pedidos     Int       @default(0)
+  /// as réguas da renda fixa do dia, em %: CDI ao ano e IPCA de 12 meses
+  cdi         Decimal?  @db.Decimal(8, 4)
+  ipca        Decimal?  @db.Decimal(8, 4)
+  /// quando as análises do dia ficaram prontas; nulo = a varredura não terminou
+  concluidaEm DateTime? @map("concluida_em")
+
+  @@map("bolsa_varreduras")
+}
+
+// ----------------------------------------------------------------------------
+// Alerta de ações — a faixa de nota que a pessoa quer receber por e-mail
+//
+// Um por conta. Por enquanto só pras contas liberadas (ALERTAS_LIBERADOS). O
+// e-mail sai quando uma ação ENTRA na faixa: na_faixa é o que estava na faixa
+// na última varredura, e avisados_em segura o mesmo aviso por 7 dias.
+// ----------------------------------------------------------------------------
+
+enum ObjetivoDoAlerta {
+  DIVIDENDOS
+  VALORIZACAO
+
+  @@map("objetivo_do_alerta")
+}
+
+/// o período do preço da calculadora: 30 dias, 3 meses ou 1 ano
+enum PeriodoDoAlerta {
+  TRINTA_DIAS
+  TRES_MESES
+  UM_ANO
+
+  @@map("periodo_do_alerta")
+}
+
+model AlertaDeAcoes {
+  id String @id @default(uuid())
+
+  subscriberId String     @unique @map("subscriber_id")
+  subscriber   Subscriber @relation(fields: [subscriberId], references: [id], onDelete: Cascade)
+
+  /// de 0 a 100, inteiras, mínima <= máxima
+  notaMinima Int              @map("nota_minima")
+  notaMaxima Int              @map("nota_maxima")
+  objetivo   ObjetivoDoAlerta
+  periodo    PeriodoDoAlerta
+  /// desligado: guarda a escolha e não manda e-mail
+  ativo      Boolean          @default(true)
+
+  /// os códigos que estavam na faixa na última varredura (ordem de código)
+  naFaixa         String[]  @map("na_faixa")
+  /// código → o dia do último aviso ("AAAA-MM-DD")
+  avisadosEm      Json      @default("{}") @map("avisados_em")
+  /// o dia da última varredura que passou por este alerta
+  ultimaVarredura DateTime? @map("ultima_varredura") @db.Date
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  /// quando a PESSOA mudou a escolha: sem @updatedAt, senão a varredura (updateMany) mexeria nele
+  atualizadoEm DateTime @map("atualizado_em")
+
+  @@map("alertas_acoes")
 }

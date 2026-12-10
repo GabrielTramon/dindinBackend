@@ -18,6 +18,17 @@ import { CryptoSecureTokenGenerator } from '../shared/infra/security/crypto-secu
 import { JwtAuthTokenService } from '../shared/infra/security/jwt-auth-token-service';
 import { ScryptPasswordHasher } from '../shared/infra/security/scrypt-password-hasher';
 import { SystemClock, UuidGenerator } from '../shared/infra/system';
+import type { AlertasRepository, LiberacaoDosAlertas } from '../modules/alertas';
+import { InMemoryAlertasRepository, PrismaAlertasRepository } from '../modules/alertas/infra';
+import type { BolsaRepository, FonteDaBolsa, FonteDeJuros } from '../modules/bolsa';
+import {
+  BcbFonteDeJuros,
+  BrapiFonteDaBolsa,
+  InMemoryBolsaRepository,
+  PrismaBolsaRepository,
+  SemFonteDaBolsa,
+  SemFonteDeJuros,
+} from '../modules/bolsa/infra';
 import type { CategoriasRepository } from '../modules/categorias';
 import { InMemoryCategoriasRepository, PrismaCategoriasRepository } from '../modules/categorias/infra';
 import type { CheckInsRepository } from '../modules/check-ins';
@@ -77,6 +88,10 @@ export interface Repositories {
   investimentos: InvestimentosRepository;
   /** o cache dos índices oficiais: público, de ninguém (fora da exportação e da exclusão de conta) */
   indices: IndicesRepository;
+  /** cotações, fundamentos e análises da B3: públicos, de ninguém (fora da exportação e da exclusão) */
+  bolsa: BolsaRepository;
+  /** o alerta de ações de cada pessoa */
+  alertas: AlertasRepository;
 }
 
 export interface Services {
@@ -94,6 +109,12 @@ export interface Services {
   backgroundJobs: BackgroundJobs;
   /** de onde vêm CDI, Selic e IPCA (INDICES_PROVEDOR); os testes e o e2e trocam por um dublê — nunca o Banco Central */
   indicesProvider: IndicesProvider;
+  /** de onde vem a bolsa (BOLSA_PROVEDOR + BRAPI_TOKEN); os testes e o e2e trocam por um dublê — nunca a brapi */
+  fonteDaBolsa: FonteDaBolsa;
+  /** CDI e IPCA da régua da análise: o Banco Central quando INDICES_PROVEDOR=bcb */
+  fonteDeJuros: FonteDeJuros;
+  /** quem pode usar o alerta de ações (ALERTAS_LIBERADOS): a tela e o job perguntam aqui */
+  liberacaoDosAlertas: LiberacaoDosAlertas;
 }
 
 export interface Container {
@@ -118,6 +139,25 @@ function createIndicesProvider(config: AppConfig): IndicesProvider {
   return config.indices.provider === 'bcb' ? new BcbIndicesProvider() : new SemIndicesProvider();
 }
 
+function createFonteDaBolsa(config: AppConfig): FonteDaBolsa {
+  const { provider, brapiToken } = config.alertas;
+  return provider === 'brapi' && brapiToken ? new BrapiFonteDaBolsa({ token: brapiToken }) : new SemFonteDaBolsa();
+}
+
+/** a mesma chave dos índices: quem desliga o Banco Central (INDICES_PROVEDOR=nenhum) desliga os dois */
+function createFonteDeJuros(config: AppConfig): FonteDeJuros {
+  return config.indices.provider === 'bcb' ? new BcbFonteDeJuros() : new SemFonteDeJuros();
+}
+
+/**
+ * A lista vem normalizada da config (minúsculas, sem espaço), e o e-mail da
+ * conta também é guardado assim; o toLowerCase aqui é só cinto e suspensório.
+ */
+function liberacaoPorLista(liberados: readonly string[]): LiberacaoDosAlertas {
+  const lista = new Set(liberados);
+  return { liberado: (email) => lista.has(email.trim().toLowerCase()) };
+}
+
 function createPrismaRepositories(db: PrismaDatabase): Repositories {
   return {
     subscribers: new PrismaSubscribersRepository(db),
@@ -131,6 +171,8 @@ function createPrismaRepositories(db: PrismaDatabase): Repositories {
     grupos: new PrismaGruposRepository(db),
     investimentos: new PrismaInvestimentosRepository(db),
     indices: new PrismaIndicesRepository(db),
+    bolsa: new PrismaBolsaRepository(db),
+    alertas: new PrismaAlertasRepository(db),
   };
 }
 
@@ -174,6 +216,10 @@ function createInMemoryRepositories(): Repositories {
     investimentos: new InMemoryInvestimentosRepository(),
     // dado público: não aponta pra ninguém
     indices: new InMemoryIndicesRepository(),
+    // idem: cotações e análises da B3 são públicas
+    bolsa: new InMemoryBolsaRepository(),
+    // o alerta aponta pra conta (FK com cascade): a exclusão da conta apaga antes, como no Postgres
+    alertas: new InMemoryAlertasRepository({ subscriberExists: contaExiste }),
   };
 }
 
@@ -189,8 +235,8 @@ function sessionAccountsOf(repositories: Repositories): SessionAccounts {
 }
 
 /**
- * @param overrides troca serviços prontos — nos testes, um relógio fixo, um
- *   e-mail em memória e a fonte dos índices (um dublê). O relógio trocado vale
+   * @param overrides troca serviços prontos — nos testes, um relógio fixo, um
+ *   e-mail em memória e as fontes de fora (índices, bolsa, juros: dublês). O relógio trocado vale
  *   também pros tokens assinados.
  */
 export function createContainer(config: AppConfig, overrides: Partial<Services> = {}): Container {
@@ -214,6 +260,9 @@ export function createContainer(config: AppConfig, overrides: Partial<Services> 
     mailer: overrides.mailer ?? createMailer(config),
     backgroundJobs: overrides.backgroundJobs ?? new InProcessBackgroundJobs(),
     indicesProvider: overrides.indicesProvider ?? createIndicesProvider(config),
+    fonteDaBolsa: overrides.fonteDaBolsa ?? createFonteDaBolsa(config),
+    fonteDeJuros: overrides.fonteDeJuros ?? createFonteDeJuros(config),
+    liberacaoDosAlertas: overrides.liberacaoDosAlertas ?? liberacaoPorLista(config.alertas.liberados),
   };
 
   if (config.persistence === 'memoria') {

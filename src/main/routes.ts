@@ -1,4 +1,5 @@
 import type { Router } from 'express';
+import { createAlertasModule } from '../modules/alertas/infra';
 import { createCategoriasModule } from '../modules/categorias/infra';
 import { createCheckInsModule } from '../modules/check-ins/infra';
 import { createDividasModule } from '../modules/dividas/infra';
@@ -13,6 +14,8 @@ import { createPlanosModule } from '../modules/planos/infra';
 import { createPrivacidadeModule } from '../modules/privacidade/infra';
 import { createAuthMiddlewares } from '../shared/infra/http/authentication';
 import type { Container } from './container';
+import { createJobs } from './jobs/jobs';
+import { createTarefasRouter } from './tarefas';
 
 /*
   Pluga cada módulo em /api/v1. Cada router declara os próprios caminhos
@@ -95,6 +98,23 @@ export function mountModules(api: Router, container: Container): void {
   // (INDICES_PROVEDOR). Não entram na privacidade: não são de ninguém
   api.use(createIndicesModule({ clock: s.clock, auth, indices: r.indices, provider: s.indicesProvider }).router);
 
+  // alerta de ações: a tela (só pra quem está em ALERTAS_LIBERADOS) lê as análises
+  // que a varredura do módulo bolsa gravou. A varredura e o e-mail são o job (tarefas)
+  api.use(
+    createAlertasModule({
+      ...common,
+      alertas: r.alertas,
+      subscribers: r.subscribers,
+      bolsa: r.bolsa,
+      liberacao: s.liberacaoDosAlertas,
+      mailer: s.mailer,
+      config: { appUrl: config.appUrl },
+    }).router,
+  );
+
+  // os jobs pelo HTTP, pra Vercel Cron: só com CRON_SECRET (sem ele, 404)
+  if (config.cronSecret) api.use(createTarefasRouter(createJobs(container), config.cronSecret));
+
   api.use(
     createPrivacidadeModule({
       clock: s.clock,
@@ -110,6 +130,7 @@ export function mountModules(api: Router, container: Container): void {
       checkIns: r.checkIns,
       grupos: r.grupos,
       investimentos: r.investimentos,
+      alertas: r.alertas,
     }).router,
   );
 }

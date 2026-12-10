@@ -2,6 +2,7 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAuthMiddlewares } from '../../../../shared/infra/http/authentication';
 import { createTestKit, type TestKit } from '../../../../test/kit';
+import { InMemoryAlertasRepository } from '../../../alertas/infra';
 import { InMemoryCategoriasRepository } from '../../../categorias/infra';
 import { InMemoryCheckInsRepository } from '../../../check-ins/infra';
 import { InMemoryDividasRepository } from '../../../dividas/infra';
@@ -54,6 +55,7 @@ function repositoriosEmMemoria(): RepositoriosDaConta {
     checkIns: new InMemoryCheckInsRepository({ subscriberExists: contaExiste }),
     grupos: new InMemoryGruposRepository(),
     investimentos: new InMemoryInvestimentosRepository(),
+    alertas: new InMemoryAlertasRepository({ subscriberExists: contaExiste }),
     ids: kit.ids,
   };
 }

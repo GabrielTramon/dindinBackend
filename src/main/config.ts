@@ -62,6 +62,29 @@ const schema = z
      * NODE_ENV=test, em que a suíte nunca bate no Banco Central de verdade.
      */
     INDICES_PROVEDOR: z.enum(['bcb', 'nenhum']).optional(),
+
+    /*
+      Alerta de ações: a varredura diária da bolsa (módulo bolsa) e o e-mail de
+      quem tem ação entrando na faixa (módulo alertas). Tudo opcional: sem
+      BRAPI_TOKEN a varredura não busca nada e ninguém é avisado; sem
+      CRON_SECRET as rotas /tarefas nem existem. O resto da API sobe igual.
+    */
+    /** a chave da brapi.dev (a mesma do site; a cota do mês é dividida — ver ALERTAS_COTA_MENSAL) */
+    BRAPI_TOKEN: z.string().optional(),
+    /**
+     * brapi = busca na brapi.dev; nenhum = não busca. Sem valor: brapi quando há
+     * BRAPI_TOKEN — menos com NODE_ENV=test, em que a suíte nunca bate na brapi.
+     */
+    BOLSA_PROVEDOR: z.enum(['brapi', 'nenhum']).optional(),
+    /** e-mails (separados por vírgula) que podem usar o alerta de ações; sem valor, ninguém */
+    ALERTAS_LIBERADOS: z.string().optional(),
+    /**
+     * teto de pedidos que a varredura faz à brapi no mês. O plano tem 1.000 e o
+     * site (a calculadora) gasta do mesmo bolo: a varredura usa ~180 e para aqui.
+     */
+    ALERTAS_COTA_MENSAL: z.coerce.number().int().min(1).max(1_000_000).default(450),
+    /** segredo das rotas /tarefas: a Vercel Cron manda "Authorization: Bearer <CRON_SECRET>" */
+    CRON_SECRET: z.string().optional(),
   })
   .superRefine((env, ctx) => {
     const problema = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
@@ -75,6 +98,11 @@ const schema = z
         problema('DATABASE_URL', 'ainda tem a senha de exemplo — preencha, ou suba com PERSISTENCIA=memoria');
       }
     }
+    if (env.BOLSA_PROVEDOR === 'brapi' && !env.BRAPI_TOKEN) {
+      problema('BRAPI_TOKEN', 'obrigatória com BOLSA_PROVEDOR=brapi');
+    }
+    // quem tem o segredo dispara a varredura e os e-mails: curto demais dá pra adivinhar
+    if (env.CRON_SECRET && env.CRON_SECRET.length < 32) problema('CRON_SECRET', 'precisa de pelo menos 32 caracteres');
     if (env.EMAIL_PROVEDOR === 'resend' && !env.RESEND_API_KEY) {
       problema('RESEND_API_KEY', 'obrigatória com EMAIL_PROVEDOR=resend');
     }
@@ -123,6 +151,16 @@ export interface AppConfig {
   mail: { provider: 'console' | 'resend'; from: string; resendApiKey: string | undefined };
   /** de onde GET /indices completa o cache dos índices oficiais (INDICES_PROVEDOR) */
   indices: { provider: 'bcb' | 'nenhum' };
+  /** o alerta de ações: de onde vem a bolsa, quem pode usar e quanto da cota da brapi a varredura gasta */
+  alertas: {
+    provider: 'brapi' | 'nenhum';
+    brapiToken: string | undefined;
+    /** e-mails já normalizados (minúsculas, sem espaço), como o Subscriber guarda */
+    liberados: string[];
+    cotaMensal: number;
+  };
+  /** segredo das rotas /tarefas (Vercel Cron); sem ele as rotas não são montadas */
+  cronSecret: string | undefined;
 }
 
 /**
@@ -171,5 +209,19 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     appUrl: e.APP_URL.replace(/\/+$/, ''),
     mail: { provider: e.EMAIL_PROVEDOR, from: e.EMAIL_REMETENTE, resendApiKey: e.RESEND_API_KEY },
     indices: { provider: e.INDICES_PROVEDOR ?? (e.NODE_ENV === 'test' ? 'nenhum' : 'bcb') },
+    alertas: {
+      provider: e.BOLSA_PROVEDOR ?? (e.NODE_ENV !== 'test' && e.BRAPI_TOKEN ? 'brapi' : 'nenhum'),
+      brapiToken: e.BRAPI_TOKEN,
+      liberados: [
+        ...new Set(
+          (e.ALERTAS_LIBERADOS ?? '')
+            .split(',')
+            .map((email) => email.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      ],
+      cotaMensal: e.ALERTAS_COTA_MENSAL,
+    },
+    cronSecret: e.CRON_SECRET,
   };
 }

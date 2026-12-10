@@ -14,6 +14,7 @@
     "motor:sync": "node scripts/sincronizar-motor.mjs",
     "motor:check": "node scripts/sincronizar-motor.mjs --check",
     "job:abrir-check-ins": "tsx src/main/jobs/abrir-check-ins.ts",
+    "job:alertas-de-acoes": "tsx src/main/jobs/alertas-de-acoes.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",

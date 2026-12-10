@@ -84,6 +84,11 @@ describe('e2e (Postgres)', () => {
     // o cache dos índices é público: continua inteiro depois da exclusão da Ana (2 CDI, 2 Selic, 1 IPCA)
     expect(await p.indiceEconomico.count()).toBe(5);
 
+    // a bolsa também é pública: as análises e a varredura do dia ficam; o alerta da Ana foi junto com a conta
+    expect(await p.alertaDeAcoes.count()).toBe(0);
+    expect(await p.analiseDaBolsa.count()).toBe(2);
+    expect(await p.varreduraDaBolsa.count()).toBe(1);
+
     // o catálogo inteiro, e nenhuma personalizada (a "Clube" da Ana foi junto)
     expect(await p.categoriaGastoFixo.count()).toBe(CATEGORIAS.length);
     expect(await p.categoriaGastoFixo.count({ where: { subscriberId: { not: null } } })).toBe(0);

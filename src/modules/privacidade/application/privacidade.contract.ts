@@ -4,6 +4,7 @@ import type { Clock, IdGenerator } from '../../../shared/application/ports';
 import { ConflictError, NotFoundError, ValidationError } from '../../../shared/domain/errors';
 import { CATEGORIAS } from '../../../shared/motor/categorias';
 import { gerarPlano } from '../../../shared/motor/motor';
+import { AlertaDeAcoes, type AlertasRepository } from '../../alertas';
 import { Categoria, type CategoriasRepository } from '../../categorias';
 import { CheckIn, type CheckInsRepository } from '../../check-ins';
 import { Divida, type DividasRepository } from '../../dividas';
@@ -39,6 +40,7 @@ export interface RepositoriosDaConta {
   checkIns: CheckInsRepository;
   grupos: GruposRepository;
   investimentos: InvestimentosRepository;
+  alertas: AlertasRepository;
   ids: IdGenerator;
 }
 
@@ -84,6 +86,7 @@ const EM = {
   investimentoAcao: '2026-07-07T09:00:00.000Z',
   investimentoAcaoProvento: '2026-07-07T09:05:00.000Z',
   investimentoCdb: '2026-07-07T09:10:00.000Z',
+  alerta: '2026-07-08T10:00:00.000Z',
   checkInJulho: '2026-08-01T12:00:00.000Z',
   checkInJulhoEnviado: '2026-08-01T12:01:00.000Z',
   checkInJulhoRespondido: '2026-08-03T20:00:00.000Z',
@@ -144,8 +147,9 @@ const comoJson = <T>(valor: T): T => JSON.parse(JSON.stringify(valor)) as T;
  * Uma conta com dado em todos os módulos: perfil, duas categorias personalizadas
  * (uma com gasto), um gasto do catálogo e um na personalizada, duas dívidas, duas
  * versões do plano, duas metas (uma publicada), dois check-ins (um respondido),
- * um grupo do excedente com dois itens e dois investimentos (uma ação com compra,
- * provento e cotação; um CDB com uma aplicação). Grava na ordem das FKs, como o app grava.
+ * um grupo do excedente com dois itens, dois investimentos (uma ação com compra,
+ * provento e cotação; um CDB com uma aplicação) e o alerta de ações, já com uma
+ * varredura. Grava na ordem das FKs, como o app grava.
  */
 export async function criarContaCompleta(r: RepositoriosDaConta, pessoa: PessoaDeTeste): Promise<ContaDeTeste> {
   const subscriberId = r.ids.generate();
@@ -294,6 +298,18 @@ export async function criarContaCompleta(r: RepositoriosDaConta, pessoa: PessoaD
       agora: em('investimentoCdb'),
     }),
   );
+
+  // o alerta já passou por uma varredura: o que ele guarda pra não repetir aviso também é da pessoa
+  const alerta = AlertaDeAcoes.criar({
+    id: r.ids.generate(),
+    subscriberId,
+    config: { notaMinima: 70, notaMaxima: 95, objetivo: 'valorizacao', periodo: '3m', ativo: true },
+    agora: em('alerta'),
+  });
+  await r.alertas.save(alerta);
+  await r.alertas.reservarVarredura(alerta.id, null, '2026-07-08');
+  alerta.registrarVarredura('2026-07-08', ['WEGE3', 'ITSA4']);
+  await r.alertas.salvarVarredura(alerta);
 
   const julho = CheckIn.abrir({ id: r.ids.generate(), subscriberId, competencia: '2026-07', agora: em('checkInJulho') });
   julho.marcarEnviado(em('checkInJulhoEnviado'));
@@ -449,6 +465,19 @@ export function exportacaoEsperada(pessoa: PessoaDeTeste, exportadoEm: Date): Da
         cotacoes: [],
       },
     ],
+    // a escolha e o registro da varredura; sem o id do alerta
+    alertaDeAcoes: {
+      notaMinima: 70,
+      notaMaxima: 95,
+      objetivo: 'valorizacao',
+      periodo: '3m',
+      ativo: true,
+      naFaixa: ['ITSA4', 'WEGE3'],
+      avisadosEm: { ITSA4: '2026-07-08', WEGE3: '2026-07-08' },
+      ultimaVarredura: '2026-07-08',
+      criadoEm: em('alerta'),
+      atualizadoEm: em('alerta'),
+    },
   };
 }
 
@@ -473,6 +502,7 @@ export async function retratoDa(r: RepositoriosDaConta, subscriberId: string) {
     // operações e cotações, idem: só existem dentro do investimento
     operacoesDeInvestimento: investimentos.reduce((total, i) => total + i.lancamentos.length, 0),
     cotacoesDeInvestimento: investimentos.reduce((total, i) => total + i.cotacoes.length, 0),
+    alertaDeAcoes: (await r.alertas.findBySubscriber(subscriberId)) !== null,
   };
 }
 
@@ -490,6 +520,7 @@ export const CONTA_COMPLETA: Awaited<ReturnType<typeof retratoDa>> = {
   investimentos: 2,
   operacoesDeInvestimento: 3,
   cotacoesDeInvestimento: 1,
+  alertaDeAcoes: true,
 };
 
 export const CONTA_APAGADA: Awaited<ReturnType<typeof retratoDa>> = {
@@ -506,6 +537,7 @@ export const CONTA_APAGADA: Awaited<ReturnType<typeof retratoDa>> = {
   investimentos: 0,
   operacoesDeInvestimento: 0,
   cotacoesDeInvestimento: 0,
+  alertaDeAcoes: false,
 };
 
 /** Todas as chaves de um JSON, em qualquer profundidade. */
@@ -605,6 +637,7 @@ export function describePrivacidadeContract(nome: string, setup: () => Promise<P
           checkIns: [],
           grupos: [],
           investimentos: [],
+          alertaDeAcoes: null,
         });
       });
 

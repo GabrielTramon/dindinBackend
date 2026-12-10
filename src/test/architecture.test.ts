@@ -24,6 +24,10 @@ const GRAFO: Record<string, readonly string[]> = {
   investimentos: [],
   // indices é dado público (Banco Central): não conhece pessoa nenhuma, e privacidade não passa por ele
   indices: [],
+  // bolsa também é dado público (cotações e análises da B3, pela brapi): de ninguém
+  bolsa: [],
+  // o alerta de ações lê as análises da bolsa e manda e-mail pra conta (que precisa estar liberada)
+  alertas: ['bolsa', 'identidade'],
   'gastos-fixos': ['categorias'],
   perfil: ['categorias', 'gastos-fixos', 'dividas'],
   'check-ins': ['planos', 'identidade'],
@@ -40,6 +44,8 @@ const GRAFO: Record<string, readonly string[]> = {
     'organizacao',
     // e os investimentos, com as operações e as cotações
     'investimentos',
+    // e o alerta de ações (a bolsa fica de fora: é pública)
+    'alertas',
   ],
 };
 

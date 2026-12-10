@@ -1,3 +1,4 @@
+import type { ConfigDoAlerta } from '../../alertas';
 import type { TipoDivida } from '../../dividas';
 import type { ClasseInvestimento, DiasQueRende, Indexador, TipoLancamento } from '../../investimentos';
 import type { DadosPerfil } from '../../perfil';
@@ -12,8 +13,8 @@ import type { PerfilDoMotor, PlanoDoMotor } from '../../planos';
     categoria pelo nome, e o plano e o check-in já se identificam pela versão e
     pela competência. Vale também pro id que veio do cliente (grupos, itens e
     os potes da meta — estes em todo lugar onde a meta aparece: no perfil e na
-    entrada e no resultado de cada versão do plano) e pro dos investimentos e
-    das operações deles;
+    entrada e no resultado de cada versão do plano), pro dos investimentos e
+    das operações deles e pro do alerta de ações;
   - hash da senha (nem se ela existe) e hash e validade do link do e-mail:
     segredo de autenticação, não dado útil;
   - qualquer coisa de outra pessoa. O catálogo de categorias é de todo mundo e
@@ -169,6 +170,22 @@ export interface InvestimentoExportado {
   cotacoes: CotacaoExportada[];
 }
 
+/*
+  O alerta de ações: a faixa de nota que a pessoa escolheu e o que o dindin
+  guarda pra não repetir aviso — as ações que estavam na faixa na última
+  varredura e o dia do último e-mail sobre cada uma. Sem o id do alerta.
+*/
+export interface AlertaDeAcoesExportado extends ConfigDoAlerta {
+  /** os códigos da B3 na faixa na última varredura, em ordem */
+  naFaixa: string[];
+  /** código → o dia ("AAAA-MM-DD") do último e-mail sobre a ação */
+  avisadosEm: Record<string, string>;
+  /** o dia ("AAAA-MM-DD") da última varredura; null antes da primeira */
+  ultimaVarredura: string | null;
+  criadoEm: Date;
+  atualizadoEm: Date;
+}
+
 export interface DadosExportados {
   exportadoEm: Date;
   conta: ContaExportada;
@@ -189,4 +206,6 @@ export interface DadosExportados {
   grupos: GrupoExportado[];
   /** ordem de criação */
   investimentos: InvestimentoExportado[];
+  /** null quando a pessoa nunca salvou um alerta de ações */
+  alertaDeAcoes: AlertaDeAcoesExportado | null;
 }

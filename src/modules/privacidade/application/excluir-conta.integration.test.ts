@@ -9,6 +9,7 @@ import { PrismaCheckInsRepository } from '../../check-ins/infra';
 import { PrismaDividasRepository } from '../../dividas/infra';
 import { PrismaGastosFixosRepository } from '../../gastos-fixos/infra';
 import { PrismaSubscribersRepository } from '../../identidade/infra';
+import { PrismaAlertasRepository } from '../../alertas/infra';
 import { PrismaInvestimentosRepository } from '../../investimentos/infra';
 import { PrismaMetasRepository } from '../../metas/infra';
 import { PrismaGruposRepository } from '../../organizacao/infra';
@@ -60,6 +61,7 @@ function montar(criarSubscribers: CriarSubscribers = (database) => new PrismaSub
   const checkIns = new PrismaCheckInsRepository(database);
   const grupos = new PrismaGruposRepository(database);
   const investimentos = new PrismaInvestimentosRepository(database);
+  const alertas = new PrismaAlertasRepository(database);
   const harness: PrivacidadeHarness = {
     subscribers,
     perfis,
@@ -71,6 +73,7 @@ function montar(criarSubscribers: CriarSubscribers = (database) => new PrismaSub
     checkIns,
     grupos,
     investimentos,
+    alertas,
     ids: new UuidGenerator(),
     clock,
     exportar: new ExportarDadosUseCase(
@@ -84,6 +87,7 @@ function montar(criarSubscribers: CriarSubscribers = (database) => new PrismaSub
       checkIns,
       grupos,
       investimentos,
+      alertas,
       clock,
     ),
     excluir: new ExcluirContaUseCase(
@@ -97,6 +101,7 @@ function montar(criarSubscribers: CriarSubscribers = (database) => new PrismaSub
       checkIns,
       grupos,
       investimentos,
+      alertas,
       new PrismaTransactionManager(database),
     ),
   };
@@ -127,6 +132,7 @@ async function linhasDa(subscriberId: string) {
     investimentos: await p.investimento.count({ where: { subscriberId } }),
     lancamentos_investimento: await p.lancamentoInvestimento.count({ where: { investimento: { subscriberId } } }),
     cotacoes_investimento: await p.cotacaoInvestimento.count({ where: { investimento: { subscriberId } } }),
+    alertas_acoes: await p.alertaDeAcoes.count({ where: { subscriberId } }),
   };
 }
 
@@ -148,6 +154,7 @@ async function linhasNoBanco() {
     // de qualquer investimento: uma operação ou cotação órfã apareceria aqui
     lancamentos_investimento: await p.lancamentoInvestimento.count(),
     cotacoes_investimento: await p.cotacaoInvestimento.count(),
+    alertas_acoes: await p.alertaDeAcoes.count(),
     catalogo: await p.categoriaGastoFixo.count({ where: { subscriberId: null } }),
   };
 }
@@ -166,6 +173,7 @@ const UMA_CONTA_COMPLETA = {
   investimentos: 2,
   lancamentos_investimento: 3,
   cotacoes_investimento: 1,
+  alertas_acoes: 1,
 };
 
 const NENHUMA_LINHA = {
@@ -182,6 +190,7 @@ const NENHUMA_LINHA = {
   investimentos: 0,
   lancamentos_investimento: 0,
   cotacoes_investimento: 0,
+  alertas_acoes: 0,
 };
 
 describe('ExcluirContaUseCase — só no Postgres', () => {
