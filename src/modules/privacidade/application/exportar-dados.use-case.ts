@@ -169,6 +169,7 @@ export class ExportarDadosUseCase implements UseCase<ExportarDadosInput, DadosEx
         emissor: i.emissor ?? null,
         indexador: i.indexador ?? null,
         taxa: i.taxa ?? null,
+        rendeEm: i.rendeEm ?? null,
         vencimento: i.vencimento ?? null,
         criadoEm: i.criadoEm,
         atualizadoEm: i.atualizadoEm,

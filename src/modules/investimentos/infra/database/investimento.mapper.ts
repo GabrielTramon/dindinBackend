@@ -1,6 +1,7 @@
 import type {
   ClasseInvestimento as ClasseDb,
   CotacaoInvestimento as CotacaoRow,
+  DiasQueRende as DiasQueRendeDb,
   Indexador as IndexadorDb,
   Investimento as InvestimentoRow,
   LancamentoInvestimento as LancamentoRow,
@@ -13,6 +14,7 @@ import {
   Investimento,
   type ClasseInvestimento,
   type CotacaoProps,
+  type DiasQueRende,
   type Indexador,
   type LancamentoProps,
   type TipoLancamento,
@@ -68,6 +70,7 @@ export function toDomain(row: InvestimentoComFilhos): Investimento {
     ...seHouver('emissor', row.emissor),
     ...seHouver('indexador', row.indexador === null ? null : paraDominio<Indexador>(row.indexador)),
     ...seHouver('taxa', decimalToNumber(row.taxa)),
+    ...seHouver('rendeEm', row.rendeEm === null ? null : paraDominio<DiasQueRende>(row.rendeEm)),
     ...seHouver('vencimento', row.vencimento === null ? null : dateOnlyFromDb(row.vencimento)),
     /*
       A ordem das operações é a do motor (emOrdem), aplicada aqui e não no ORDER
@@ -95,6 +98,7 @@ export function toPersistence(investimento: Investimento) {
       emissor: i.emissor ?? null,
       indexador: i.indexador === undefined ? null : paraBanco<IndexadorDb>(i.indexador),
       taxa: numberToDecimal(i.taxa ?? null),
+      rendeEm: i.rendeEm === undefined ? null : paraBanco<DiasQueRendeDb>(i.rendeEm),
       vencimento: i.vencimento === undefined ? null : dateOnlyToDb(i.vencimento),
       criadoEm: i.criadoEm,
       // passado explicitamente: com valor informado o @updatedAt do Prisma não troca pelo relógio do banco

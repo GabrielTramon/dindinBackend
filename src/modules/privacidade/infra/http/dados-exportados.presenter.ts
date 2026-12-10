@@ -101,6 +101,7 @@ export function presentDadosExportados(dados: DadosExportados) {
       emissor: i.emissor,
       indexador: i.indexador,
       taxa: i.taxa,
+      rendeEm: i.rendeEm,
       vencimento: i.vencimento,
       criadoEm: i.criadoEm.toISOString(),
       atualizadoEm: i.atualizadoEm.toISOString(),

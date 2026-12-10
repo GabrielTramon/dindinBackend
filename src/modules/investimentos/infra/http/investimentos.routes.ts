@@ -78,6 +78,7 @@ export function createInvestimentosRouter(deps: InvestimentosRouterDeps): Router
       emissor: body.emissor,
       indexador: body.indexador,
       taxa: body.taxa,
+      rendeEm: body.rendeEm,
       vencimento: body.vencimento,
       lancamento: lancamento && {
         tipo: lancamento.tipo,
@@ -105,6 +106,7 @@ export function createInvestimentosRouter(deps: InvestimentosRouterDeps): Router
       emissor: body.emissor,
       indexador: body.indexador,
       taxa: body.taxa,
+      rendeEm: body.rendeEm,
       vencimento: body.vencimento,
     });
     res.json(presentInvestimento(investimento));

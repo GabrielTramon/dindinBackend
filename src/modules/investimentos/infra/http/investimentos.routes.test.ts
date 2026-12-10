@@ -100,6 +100,7 @@ describe('GET /api/v1/investimentos', () => {
           emissor: null,
           indexador: null,
           taxa: null,
+          rendeEm: null,
           vencimento: null,
           lancamentos: [
             { id: 'id-2', tipo: 'compra', data: '2026-09-01', quantidade: 10, preco: 32.15, valor: null, custos: 4.9 },
@@ -117,6 +118,7 @@ describe('GET /api/v1/investimentos', () => {
           emissor: 'Emissor de teste',
           indexador: 'cdi',
           taxa: 1.1,
+          rendeEm: null,
           vencimento: '2028-01-03',
           lancamentos: [
             { id: 'id-4', tipo: 'compra', data: '2026-09-02', quantidade: null, preco: null, valor: 5000, custos: null },
@@ -281,6 +283,22 @@ describe('PATCH /api/v1/investimentos/:id', () => {
       atualizadoEm: '2026-09-17T12:01:00.000Z',
     });
     expect((await listar('sub-1').expect(200)).body.items[0]).toEqual(res.body);
+  });
+
+  it('em que dias rende: grava a resposta, e tirar a taxa leva ela junto', async () => {
+    const conta = (await criar('sub-1', { ...CDB, subtipo: 'conta', taxa: 1, rendeEm: 'corridos' }).expect(201)).body as { id: string; rendeEm: string };
+    expect(conta.rendeEm).toBe('corridos');
+    expect((await alterar('sub-1', conta.id, { rendeEm: 'uteis' }).expect(200)).body.rendeEm).toBe('uteis');
+    const semTaxa = await alterar('sub-1', conta.id, { indexador: null, taxa: null }).expect(200);
+    expect(semTaxa.body).toMatchObject({ indexador: null, taxa: null, rendeEm: null });
+  });
+
+  it('em que dias rende: valor fora da lista, Tesouro todo dia ou sem taxa → 400 no campo', async () => {
+    expect((await criar('sub-1', { ...CDB, rendeEm: 'semana' }).expect(400)).body.error.details).toEqual({ rendeEm: 'Escolha em que dias rende' });
+    const tesouro = { classe: 'tesouro', subtipo: 'selic', indexador: 'selic', rendeEm: 'corridos', lancamento: CDB.lancamento };
+    expect((await criar('sub-1', tesouro).expect(400)).body.error.details).toEqual({ rendeEm: 'O Tesouro rende só nos dias úteis' });
+    const semTaxa = { classe: 'renda_fixa', subtipo: 'cdb', rendeEm: 'uteis', lancamento: CDB.lancamento };
+    expect((await criar('sub-1', semTaxa).expect(400)).body.error.details).toEqual({ rendeEm: 'Escolha como rende antes' });
   });
 
   it('troca a classe dentro do mesmo modo (ação → FII)', async () => {

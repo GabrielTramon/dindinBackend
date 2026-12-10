@@ -98,6 +98,7 @@ export function describeInvestimentosRepositoryContract(
           emissor: 'Emissor de teste',
           indexador: 'cdi',
           taxa: 1.105,
+          rendeEm: 'corridos',
           vencimento: '2026-12-31',
         },
         lancamento: { id: novoId(), dados: { tipo: 'compra', data: '2026-01-01', valor: 19.99, custos: 0 } },
@@ -124,6 +125,9 @@ export function describeInvestimentosRepositoryContract(
       ]);
       const rendaFixa = await h.repo.findById(cdb.id, sub);
       expect(rendaFixa?.taxa).toBe(1.105);
+      expect(rendaFixa?.rendeEm).toBe('corridos');
+      // o que não respondeu volta sem a chave (dias úteis)
+      expect('rendeEm' in (lido?.toSnapshot() ?? {})).toBe(false);
       expect(rendaFixa?.vencimento).toBe('2026-12-31');
       expect(rendaFixa?.lancamentos[0]).toMatchObject({ data: '2026-01-01', valor: 19.99, custos: 0 });
     });

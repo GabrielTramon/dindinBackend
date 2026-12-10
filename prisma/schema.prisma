@@ -460,6 +460,14 @@ enum Indexador {
   @@map("indexador")
 }
 
+/// em que dias a taxa rende: só nos dias úteis (base 252) ou todo dia (base 365)
+enum DiasQueRende {
+  UTEIS
+  CORRIDOS
+
+  @@map("dias_que_rende")
+}
+
 /// no modo valor, compra é aplicação e venda é resgate
 enum TipoLancamento {
   COMPRA
@@ -488,6 +496,8 @@ model Investimento {
   indexador  Indexador?
   /// em fração: 1.1 = 110% do CDI; 0.125 = 12,5% ao ano; 0.06 = IPCA + 6%
   taxa       Decimal?           @db.Decimal(10, 6)
+  /// NULL = dias úteis (o que estava gravado antes do campo)
+  rendeEm    DiasQueRende?      @map("rende_em")
   vencimento DateTime?          @db.Date
 
   /// compare-and-set: a gravação só vale se a versão ainda for a que foi lida, e sobe 1

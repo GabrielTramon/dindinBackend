@@ -1,5 +1,5 @@
 import type { TipoDivida } from '../../dividas';
-import type { ClasseInvestimento, Indexador, TipoLancamento } from '../../investimentos';
+import type { ClasseInvestimento, DiasQueRende, Indexador, TipoLancamento } from '../../investimentos';
 import type { DadosPerfil } from '../../perfil';
 import type { PerfilDoMotor, PlanoDoMotor } from '../../planos';
 
@@ -159,6 +159,7 @@ export interface InvestimentoExportado {
   emissor: string | null;
   indexador: Indexador | null;
   taxa: number | null;
+  rendeEm: DiasQueRende | null;
   vencimento: string | null;
   criadoEm: Date;
   atualizadoEm: Date;

@@ -7,6 +7,7 @@ export type {
   DadosDaCotacao,
   DadosDoInvestimento,
   DadosDoLancamento,
+  DiasQueRende,
   Indexador,
   InvestimentoProps,
   LancamentoProps,

@@ -1,6 +1,6 @@
 import type { Clock, TransactionManager } from '../../../shared/application/ports';
 import type { UseCase } from '../../../shared/application/use-case';
-import type { ClasseInvestimento, Indexador, Investimento } from '../domain/investimento';
+import type { ClasseInvestimento, DiasQueRende, Indexador, Investimento } from '../domain/investimento';
 import type { InvestimentosRepository } from '../domain/investimentos-repository';
 import { agoraEHoje, investimentoDaPessoa } from './investimento-da-pessoa';
 
@@ -16,6 +16,7 @@ export interface AlterarInvestimentoInput {
   emissor?: string | null;
   indexador?: Indexador | null;
   taxa?: number | null;
+  rendeEm?: DiasQueRende | null;
   vencimento?: string | null;
 }
 
@@ -46,6 +47,7 @@ export class AlterarInvestimentoUseCase implements UseCase<AlterarInvestimentoIn
           emissor: input.emissor,
           indexador: input.indexador,
           taxa: input.taxa,
+          rendeEm: input.rendeEm,
           vencimento: input.vencimento,
         },
         hoje,

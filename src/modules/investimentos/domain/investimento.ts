@@ -15,6 +15,7 @@ import {
   lancamentoSchemaDe,
   modoDaClasse,
   type ClasseInvestimento,
+  type DiasQueRende,
   type Indexador,
   type TipoLancamento,
 } from '../../../shared/motor/investimentos';
@@ -41,7 +42,7 @@ import {
 */
 
 export { MAX_COTACOES, MAX_INVESTIMENTOS, MAX_LANCAMENTOS };
-export type { ClasseInvestimento, Indexador, TipoLancamento };
+export type { ClasseInvestimento, DiasQueRende, Indexador, TipoLancamento };
 
 export interface LancamentoProps {
   id: string;
@@ -78,6 +79,8 @@ export interface InvestimentoProps {
   indexador?: Indexador;
   /** em fração: 1.1 = 110% do CDI */
   taxa?: number;
+  /** em que dias a taxa rende; ausente = dias úteis */
+  rendeEm?: DiasQueRende;
   /** "AAAA-MM-DD" */
   vencimento?: string;
   /** na ordem do motor (emOrdem): por data; no mesmo dia, compra → venda → provento; depois id */
@@ -99,6 +102,7 @@ export interface DadosDoInvestimento {
   emissor?: string;
   indexador?: Indexador;
   taxa?: number;
+  rendeEm?: DiasQueRende;
   vencimento?: string;
 }
 
@@ -111,6 +115,7 @@ export interface AlteracaoDoInvestimento {
   emissor?: string | null;
   indexador?: Indexador | null;
   taxa?: number | null;
+  rendeEm?: DiasQueRende | null;
   vencimento?: string | null;
 }
 
@@ -150,7 +155,7 @@ const LIMITE_DE_COTACOES = `Esse investimento chegou no limite de ${MAX_COTACOES
 
 type Descricao = Pick<
   InvestimentoProps,
-  'classe' | 'codigo' | 'nome' | 'subtipo' | 'emissor' | 'indexador' | 'taxa' | 'vencimento'
+  'classe' | 'codigo' | 'nome' | 'subtipo' | 'emissor' | 'indexador' | 'taxa' | 'rendeEm' | 'vencimento'
 >;
 
 /** A chave só existe com valor: no domínio, ausente é undefined e o snapshot omite a chave. */
@@ -186,6 +191,7 @@ function lerDescricao(erros: FieldErrors, d: DadosDoInvestimento): Descricao | u
     emissor: d.emissor,
     indexador: d.indexador,
     taxa: d.taxa,
+    rendeEm: d.rendeEm,
     vencimento: d.vencimento,
   });
   if (!lida.ok) return undefined;
@@ -198,6 +204,7 @@ function lerDescricao(erros: FieldErrors, d: DadosDoInvestimento): Descricao | u
     ...seHouver('emissor', v.emissor),
     ...seHouver('indexador', v.indexador),
     ...seHouver('taxa', v.taxa),
+    ...seHouver('rendeEm', v.rendeEm),
     ...seHouver('vencimento', v.vencimento),
   };
 }
@@ -370,6 +377,7 @@ export class Investimento {
   get emissor() { return this.props.emissor; }
   get indexador() { return this.props.indexador; }
   get taxa() { return this.props.taxa; }
+  get rendeEm() { return this.props.rendeEm; }
   get vencimento() { return this.props.vencimento; }
   get versao() { return this.props.versao; }
   get criadoEm() { return new Date(this.props.criadoEm); }
@@ -407,6 +415,7 @@ export class Investimento {
     }
 
     const erros = new FieldErrors();
+    const indexador = mesclar(alteracao.indexador, atual.indexador);
     // campo a campo: uma chave extra (id, subscriberId, versao) nunca entra
     const descricao = lerDescricao(erros, {
       classe,
@@ -414,8 +423,10 @@ export class Investimento {
       nome: mesclar(alteracao.nome, atual.nome),
       subtipo: mesclar(alteracao.subtipo, atual.subtipo),
       emissor: mesclar(alteracao.emissor, atual.emissor),
-      indexador: mesclar(alteracao.indexador, atual.indexador),
+      indexador,
       taxa: mesclar(alteracao.taxa, atual.taxa),
+      // tirar a taxa leva junto a resposta dos dias (sem taxa, não há o que contar)
+      rendeEm: indexador === undefined ? undefined : mesclar(alteracao.rendeEm, atual.rendeEm),
       vencimento: mesclar(alteracao.vencimento, atual.vencimento),
     });
     erros.throwIfAny();

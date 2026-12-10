@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { commonSchemas } from '../../../../shared/infra/http/validation';
-import { CLASSES_INVESTIMENTO, INDEXADORES, TIPOS_LANCAMENTO } from '../../../../shared/motor/investimentos';
+import { CLASSES_INVESTIMENTO, DIAS_QUE_RENDE, INDEXADORES, TIPOS_LANCAMENTO } from '../../../../shared/motor/investimentos';
 
 /*
   Formato da entrada HTTP: tipos e tetos. A regra — o que cada classe aceita,
@@ -24,6 +24,7 @@ const numero = (erro: string) => z.number({ error: erro });
 
 const classe = z.enum(CLASSES_INVESTIMENTO, { error: 'Escolha o tipo de investimento' });
 const indexador = z.enum(INDEXADORES, { error: 'Escolha como rende' });
+const rendeEm = z.enum(DIAS_QUE_RENDE, { error: 'Escolha em que dias rende' });
 const tipo = z.enum(TIPOS_LANCAMENTO, { error: 'Escolha o que aconteceu' });
 
 /** criação: null do formulário vazio = ausente */
@@ -56,6 +57,7 @@ export const criarInvestimentoBody = z.object({
   emissor: opcional(texto('Informe um texto')),
   indexador: opcional(indexador),
   taxa: opcional(numero('Informe a taxa como número')),
+  rendeEm: opcional(rendeEm),
   vencimento: opcional(texto('Informe a data')),
   /** a primeira operação, no mesmo pedido */
   lancamento: opcional(lancamentoBody),
@@ -73,6 +75,7 @@ export const alterarInvestimentoBody = z
     emissor: limpavel(texto('Informe um texto')),
     indexador: limpavel(indexador),
     taxa: limpavel(numero('Informe a taxa como número')),
+    rendeEm: limpavel(rendeEm),
     vencimento: limpavel(texto('Informe a data')),
   })
   .refine((body) => Object.values(body).some((valor) => valor !== undefined), {

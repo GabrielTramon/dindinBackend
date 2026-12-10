@@ -1,4 +1,4 @@
-import type { ClasseInvestimento, Indexador, Investimento, TipoLancamento } from '../../domain/investimento';
+import type { ClasseInvestimento, DiasQueRende, Indexador, Investimento, TipoLancamento } from '../../domain/investimento';
 
 /*
   O investimento como o cliente vê: inteiro, com as operações (na ordem do
@@ -34,6 +34,8 @@ export interface InvestimentoResponse {
   emissor: string | null;
   indexador: Indexador | null;
   taxa: number | null;
+  /** null = dias úteis */
+  rendeEm: DiasQueRende | null;
   vencimento: string | null;
   lancamentos: LancamentoResponse[];
   cotacoes: CotacaoResponse[];
@@ -51,6 +53,7 @@ export function presentInvestimento(investimento: Investimento): InvestimentoRes
     emissor: investimento.emissor ?? null,
     indexador: investimento.indexador ?? null,
     taxa: investimento.taxa ?? null,
+    rendeEm: investimento.rendeEm ?? null,
     vencimento: investimento.vencimento ?? null,
     lancamentos: investimento.lancamentos.map((l) => ({
       id: l.id,

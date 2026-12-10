@@ -7,6 +7,7 @@ import {
   type ClasseInvestimento,
   type DadosDaCotacao,
   type DadosDoLancamento,
+  type DiasQueRende,
   type Indexador,
 } from '../domain/investimento';
 import type { InvestimentosRepository } from '../domain/investimentos-repository';
@@ -21,6 +22,7 @@ export interface CriarInvestimentoInput {
   emissor?: string;
   indexador?: Indexador;
   taxa?: number;
+  rendeEm?: DiasQueRende;
   vencimento?: string;
   /** a primeira operação, no mesmo pedido: o investimento nasce com ela ou não nasce */
   lancamento?: DadosDoLancamento;
@@ -57,6 +59,7 @@ export class CriarInvestimentoUseCase implements UseCase<CriarInvestimentoInput,
         emissor: input.emissor,
         indexador: input.indexador,
         taxa: input.taxa,
+        rendeEm: input.rendeEm,
         vencimento: input.vencimento,
       },
       lancamento: operacao && {
