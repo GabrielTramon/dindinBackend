@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   avaliarInvestimento,
+  balancoDoPeriodo,
   evolucaoDaCarteira,
   inicioDosIndices,
   maioresPosicoes,
@@ -14,7 +15,7 @@ import {
   type AvaliacaoInvestimento,
   type PontoIndice,
 } from "./carteira";
-import { somarDias } from "./datas";
+import { diasEntre, somarDias } from "./datas";
 import { diasUteisEntre, ehDiaUtil } from "./dias-uteis";
 import type { Investimento, Lancamento } from "./investimentos";
 
@@ -144,6 +145,28 @@ describe("valor: taxa contratada e saldo informado", () => {
     expect(avaliarInvestimento(cdb, "2026-01-05").valor).toBeCloseTo(centavo(esperado), 2);
   });
 
+  it("prefixado que rende todo dia: base 365 de dias corridos, e cresce no fim de semana", () => {
+    const aplicado = "2025-01-06";
+    const conta = inv({
+      classe: "renda_fixa",
+      subtipo: "conta",
+      indexador: "prefixado",
+      taxa: 0.12,
+      rendeEm: "corridos",
+      lancamentos: [l({ tipo: "compra", data: aplicado, valor: 1000 })],
+    });
+    expect(avaliarInvestimento(conta, somarDias(aplicado, 365))).toMatchObject({ valor: 1120, fonte: "taxa" });
+    // sexta 10/01, sábado 11, domingo 12: rende os três
+    const sexta = avaliarInvestimento(conta, "2025-01-10").valor;
+    const domingo = avaliarInvestimento(conta, "2025-01-12").valor;
+    expect(domingo).toBeGreaterThan(avaliarInvestimento(conta, "2025-01-11").valor);
+    expect(domingo).toBeCloseTo(centavo(1000 * 1.12 ** (diasEntre(aplicado, "2025-01-12") / 365)), 2);
+    expect(sexta).toBeCloseTo(centavo(1000 * 1.12 ** (4 / 365)), 2);
+    // em dias úteis, o fim de semana não rende
+    const uteis = { ...conta, rendeEm: "uteis" as const };
+    expect(avaliarInvestimento(uteis, "2025-01-12").valor).toBe(avaliarInvestimento(uteis, "2025-01-11").valor);
+  });
+
   it("resgatou tudo (saldo zero no dia): encerrado, com o ganho no realizado", () => {
     const fundo = inv({
       classe: "fundo",
@@ -172,6 +195,29 @@ describe("índices oficiais", () => {
     // depois do último dado publicado, segue a última taxa
     const duDepois = diasUteisEntre("2026-01-05", "2026-04-15");
     expect(avaliarInvestimento(cdb, "2026-04-15", { cdi }).valor).toBeCloseTo(centavo(1000 * 1.00044 ** duDepois), 2);
+  });
+
+  it("100% do CDI todo dia: a taxa do dia útil vira a do dia corrido ((1 + CDI)^(252/365)) e cobre o fim de semana", () => {
+    const conta = inv({
+      classe: "renda_fixa",
+      subtipo: "conta",
+      indexador: "cdi",
+      taxa: 1,
+      rendeEm: "corridos",
+      lancamentos: [l({ tipo: "compra", data: "2026-01-05", valor: 1000 })],
+    });
+    const porDia = 1.0004 ** (252 / 365);
+    expect(avaliarInvestimento(conta, "2026-03-02", { cdi })).toMatchObject({ fonte: "taxa", semIndice: null });
+    expect(avaliarInvestimento(conta, "2026-03-02", { cdi }).valor).toBeCloseTo(centavo(1000 * porDia ** diasEntre("2026-01-05", "2026-03-02")), 2);
+    // o sábado e o domingo rendem com o CDI de sexta
+    const sabado = avaliarInvestimento(conta, "2026-01-10", { cdi }).valor;
+    const domingo = avaliarInvestimento(conta, "2026-01-11", { cdi }).valor;
+    expect(domingo).toBeGreaterThan(sabado);
+    // depois do último dado publicado, segue a última taxa, dia a dia
+    expect(avaliarInvestimento(conta, "2026-04-15", { cdi }).valor).toBeCloseTo(centavo(1000 * porDia ** diasEntre("2026-01-05", "2026-04-15")), 2);
+    // em dias úteis, o mesmo título não rende no domingo
+    const uteis = { ...conta, rendeEm: undefined };
+    expect(avaliarInvestimento(uteis, "2026-01-11", { cdi }).valor).toBe(avaliarInvestimento(uteis, "2026-01-10", { cdi }).valor);
   });
 
   it("sem o CDI (ou com ele começando depois da aplicação): vale o aplicado e avisa o índice que faltou", () => {
@@ -281,6 +327,89 @@ describe("a carteira", () => {
 
   it("sem operação nenhuma, não há mês pra mostrar", () => {
     expect(evolucaoDaCarteira([inv({ classe: "acao", codigo: "ABCD3" })], hoje)).toEqual([]);
+  });
+});
+
+describe("o balanço de um período", () => {
+  const hoje = "2026-11-27";
+  // valia R$ 1.100 em 30/09, R$ 950 em 31/10, e pagou R$ 20 em outubro: prejuízo de R$ 130
+  const acao = inv({
+    classe: "acao",
+    codigo: "ABCD3",
+    lancamentos: [l({ tipo: "compra", data: "2026-09-10", quantidade: 100, preco: 10 }), l({ tipo: "provento", data: "2026-10-15", valor: 20 })],
+    cotacoes: [
+      { data: "2026-09-30", valor: 11 },
+      { data: "2026-10-31", valor: 9.5 },
+    ],
+  });
+  // começou dentro de outubro
+  const cdb = inv({
+    classe: "renda_fixa",
+    subtipo: "cdb",
+    indexador: "prefixado",
+    taxa: 0.12,
+    lancamentos: [l({ tipo: "compra", data: "2026-10-05", valor: 1000 })],
+  });
+  // sem preço novo desde a compra: só o provento conta
+  const parada = inv({
+    classe: "fii",
+    codigo: "ABCD11",
+    lancamentos: [l({ tipo: "compra", data: "2026-08-03", quantidade: 10, preco: 100 }), l({ tipo: "provento", data: "2026-10-10", valor: 8 })],
+  });
+  // vendida em junho: não aparece em outubro
+  const vendida = inv({
+    classe: "acao",
+    codigo: "WXYZ3",
+    lancamentos: [l({ tipo: "compra", data: "2026-05-04", quantidade: 10, preco: 20 }), l({ tipo: "venda", data: "2026-06-01", quantidade: 10, preco: 25 })],
+  });
+  const todos = [acao, cdb, parada, vendida];
+
+  it("começou com, terminou com, e o lucro ou prejuízo de cada um", () => {
+    const b = balancoDoPeriodo(todos, "2026-10-01", "2026-10-31");
+    const finalCdb = centavo(1000 * 1.12 ** (diasUteisEntre("2026-10-05", "2026-10-31") / 252));
+    expect(b.diaInicial).toBe("2026-09-30");
+    expect(b.itens.map((i) => i.investimento.id)).toEqual([acao.id, cdb.id, parada.id]);
+    expect(b.itens[0]).toMatchObject({ inicial: 1100, final: 950, aportes: 0, proventos: 20, resultado: -130, semPrecoNovo: false });
+    expect(b.itens[0]!.resultadoPct).toBeCloseTo(-130 / 1100, 10);
+    expect(b.itens[1]).toMatchObject({ inicial: 0, aportes: 1000, final: finalCdb, resultado: centavo(finalCdb - 1000), semPrecoNovo: false });
+    expect(b.itens[2]).toMatchObject({ inicial: 1000, final: 1000, proventos: 8, resultado: 8, semPrecoNovo: true });
+    expect(b).toMatchObject({ inicial: 2100, final: centavo(950 + finalCdb + 1000), aportes: 1000, resgates: 0, proventos: 28 });
+    expect(b.resultado).toBeCloseTo(-130 + (finalCdb - 1000) + 8, 2);
+    // a valorização é o resultado sem os proventos, que saíram pra conta
+    expect(b.valorizacao).toBeCloseTo(b.resultado - 28, 2);
+    expect(b.resultadoPct).toBeCloseTo(b.resultado / 3100, 10);
+  });
+
+  it("um mês bate com a evolução mês a mês: o mesmo começo, o mesmo fim e o mesmo movimento", () => {
+    const evolucao = evolucaoDaCarteira(todos, hoje);
+    for (const [antes, mes, de, ate] of [
+      ["2026-09", "2026-10", "2026-10-01", "2026-10-31"],
+      ["2026-10", "2026-11", "2026-11-01", hoje],
+      ["2026-05", "2026-06", "2026-06-01", "2026-06-30"],
+    ] as const) {
+      const m = evolucao.find((e) => e.mes === mes)!;
+      const b = balancoDoPeriodo(todos, de, ate);
+      expect(b.inicial, mes).toBe(evolucao.find((e) => e.mes === antes)!.patrimonio);
+      expect(b.final, mes).toBe(m.patrimonio);
+      expect([b.aportes, b.resgates, b.proventos], mes).toEqual([m.aportes, m.resgates, m.proventos]);
+    }
+  });
+
+  it("a venda no período entra no lucro, e a soma dos investimentos fecha com o total", () => {
+    const junho = balancoDoPeriodo(todos, "2026-06-01", "2026-06-30");
+    const venda = junho.itens.find((i) => i.investimento.id === vendida.id)!;
+    // valia 10 × R$ 20 em 31/05, vendeu por R$ 250
+    expect(venda).toMatchObject({ inicial: 200, resgates: 250, final: 0, resultado: 50, semPrecoNovo: false });
+    const ano = balancoDoPeriodo(todos, "2026-01-01", hoje);
+    expect(ano.inicial).toBe(0);
+    expect(ano.itens.reduce((s, i) => s + i.resultado, 0)).toBeCloseTo(ano.resultado, 1);
+    // no ano, o resultado é o ganho total de tudo o que entrou nele
+    expect(ano.resultado).toBeCloseTo(resumoDaCarteira(todos, hoje).resultado, 1);
+  });
+
+  it("nada antes do primeiro investimento", () => {
+    const b = balancoDoPeriodo(todos, "2026-01-01", "2026-01-31");
+    expect(b).toMatchObject({ inicial: 0, final: 0, resultado: 0, resultadoPct: null, itens: [] });
   });
 });
 

@@ -45,7 +45,7 @@ describe("catálogo", () => {
       if (c.identificador === "codigo") expect(c.exemploCodigo, c.slug).toBeTruthy();
       if (c.identificador === "subtipo") expect(SUBTIPOS[c.slug]?.length, c.slug).toBeGreaterThan(0);
     }
-    expect(CATALOGO_CLASSES.filter((c) => c.indexavel).map((c) => c.slug)).toEqual(["tesouro", "renda_fixa"]);
+    expect(CATALOGO_CLASSES.filter((c) => c.indexavel).map((c) => c.slug)).toEqual(["tesouro", "renda_fixa", "outro"]);
   });
 
   it("todo título do Tesouro diz como rende", () => {
@@ -121,6 +121,38 @@ describe("dados do investimento", () => {
     expect(
       erros(dadosInvestimentoSchema.safeParse({ classe: "renda_fixa", subtipo: "poupanca", indexador: "prefixado", taxa: 0.06 })),
     ).toEqual({ indexador: "A poupança não tem taxa contratada: informe o saldo do extrato" });
+  });
+
+  it("em que dias rende: só com taxa, e o Tesouro é sempre dia útil", () => {
+    const conta = { classe: "renda_fixa", subtipo: "conta", indexador: "cdi", taxa: 1 } as const;
+    expect(dadosInvestimentoSchema.parse({ ...conta, rendeEm: "corridos" })).toMatchObject({ rendeEm: "corridos" });
+    expect(dadosInvestimentoSchema.parse({ ...conta, rendeEm: "uteis" })).toMatchObject({ rendeEm: "uteis" });
+    // sem a resposta, vale dia útil (o que já estava gravado não muda)
+    expect(dadosInvestimentoSchema.parse(conta).rendeEm).toBeUndefined();
+    expect(erros(dadosInvestimentoSchema.safeParse({ ...conta, rendeEm: "semana" }))).toEqual({ rendeEm: "Escolha em que dias rende" });
+    expect(erros(dadosInvestimentoSchema.safeParse({ classe: "renda_fixa", subtipo: "cdb", rendeEm: "corridos" }))).toEqual({
+      rendeEm: "Escolha como rende antes",
+    });
+    expect(
+      erros(dadosInvestimentoSchema.safeParse({ classe: "tesouro", subtipo: "selic", indexador: "selic", rendeEm: "corridos" })),
+    ).toEqual({ rendeEm: "O Tesouro rende só nos dias úteis" });
+    expect(dadosInvestimentoSchema.safeParse({ classe: "tesouro", subtipo: "selic", indexador: "selic", rendeEm: "uteis" }).success).toBe(true);
+    expect(erros(dadosInvestimentoSchema.safeParse({ classe: "fundo", nome: "Fundo", rendeEm: "uteis" }))).toEqual({
+      rendeEm: "Esse tipo de investimento não tem taxa contratada",
+    });
+    expect(
+      erros(dadosInvestimentoSchema.safeParse({ classe: "renda_fixa", subtipo: "poupanca", rendeEm: "corridos" })),
+    ).toEqual({ indexador: "A poupança não tem taxa contratada: informe o saldo do extrato" });
+  });
+
+  it("outros: pode ter taxa (uma conta que rende % do CDI) ou ficar no saldo", () => {
+    expect(dadosInvestimentoSchema.safeParse({ classe: "outro", nome: "Dinheiro na conta" }).success).toBe(true);
+    expect(
+      dadosInvestimentoSchema.safeParse({ classe: "outro", nome: "Dinheiro na conta", indexador: "cdi", taxa: 1, rendeEm: "corridos" }).success,
+    ).toBe(true);
+    expect(erros(dadosInvestimentoSchema.safeParse({ classe: "outro", nome: "Conta", indexador: "cdi" }))).toEqual({
+      taxa: "Informe a taxa contratada",
+    });
   });
 
   it("subtipo fora da lista e classe desconhecida são recusados", () => {
@@ -318,6 +350,10 @@ describe("como aparece na tela", () => {
     expect(textoDaRentabilidade({ indexador: "selic" })).toBe("Selic");
     expect(textoDaRentabilidade({ indexador: "selic", taxa: -0.0005 })).toBe("Selic − 0,05% ao ano");
     expect(textoDaRentabilidade({})).toBeNull();
+    // todo dia aparece; dia útil é o comum e não se repete
+    expect(textoDaRentabilidade({ indexador: "cdi", taxa: 1, rendeEm: "corridos" })).toBe("100% do CDI, todo dia");
+    expect(textoDaRentabilidade({ indexador: "cdi", taxa: 1, rendeEm: "uteis" })).toBe("100% do CDI");
+    expect(textoDaRentabilidade({ indexador: "selic", rendeEm: "corridos" })).toBe("Selic, todo dia");
   });
 
   it("título e detalhe de cada jeito de investimento", () => {

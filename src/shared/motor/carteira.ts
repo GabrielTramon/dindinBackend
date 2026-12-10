@@ -4,7 +4,7 @@
 */
 
 import { arredondar } from "./format";
-import { diasNoMes, fimDoMes, mesDaData, mesesEntre, somarMeses } from "./datas";
+import { diaDoCalendario, diasNoMes, fimDoMes, mesDaData, mesesEntre, somarDias, somarMeses } from "./datas";
 import { numeroDeDiasUteis } from "./dias-uteis";
 import {
   emOrdem,
@@ -40,6 +40,11 @@ import {
   o adicional na base 252. IPCA: o índice do mês (proporcional aos dias do mês
   corrente) × o adicional na base 252. Depois do último dado publicado, o CDI e
   a Selic seguem com a última taxa; o IPCA para no último mês publicado.
+
+  Quem rende TODO DIA (`rendeEm: "corridos"`) troca a contagem: prefixado e
+  adicional na base 365 de dias corridos, e a taxa de cada dia útil do CDI e da
+  Selic espalhada pelos dias corridos até o próximo dado ((1 + taxa)^(252/365)
+  por dia). No ano dá o mesmo; muda o dia em que o dinheiro cresce.
 
   Valores brutos: nada aqui desconta imposto de renda, come-cotas ou taxa de
   custódia. A renda fixa é "na curva" (pela taxa contratada), não a preço de
@@ -155,27 +160,73 @@ function nivelNaBase252(taxaAoAno: number, referencia: number): (data: string) =
   return (data) => Math.exp(porDiaUtil * (numeroDeDiasUteis(data) - referencia));
 }
 
+/** dias corridos desde 1970-01-01 (a data já foi validada) */
+function diaCorrido(data: string): number {
+  const dia = diaDoCalendario(data);
+  if (dia === null) throw new Error(`Data inválida: ${data}`);
+  return dia;
+}
+
+/** (1 + taxa ao ano) na base 365: rende todo dia, fim de semana e feriado também. */
+function nivelNaBase365(taxaAoAno: number, referencia: number): (data: string) => number {
+  const porDia = Math.log1p(taxaAoAno) / 365;
+  return (data) => Math.exp(porDia * (diaCorrido(data) - referencia));
+}
+
+/**
+ * Nível de uma série diária pra quem rende TODO DIA: a taxa de cada dia útil,
+ * levada ao ano (252) e trazida pro dia corrido (365), vale pra ele e pros dias
+ * sem dado até o próximo — o CDI de sexta rende o sábado e o domingo. No ano, dá
+ * o mesmo que render só nos dias úteis; muda só em que dia o dinheiro cresce.
+ * Depois do último dado, segue a última taxa, como em `nivelDiario`.
+ */
+function nivelDiarioCorrido(serie: readonly PontoIndice[] | undefined, efetiva: (taxaDoDia: number) => number): Nivel | null {
+  if (!serie || serie.length === 0) return null;
+  const pontos = emOrdemDeData(serie);
+  const datas = pontos.map((p) => p.data);
+  const dias = datas.map(diaCorrido);
+  const porDia = pontos.map((p) => (Math.log1p(efetiva(p.valor)) * 252) / 365);
+  // o nível no começo do dia de cada ponto
+  const logs = new Float64Array(pontos.length);
+  for (let i = 1; i < pontos.length; i++) logs[i] = logs[i - 1]! + porDia[i - 1]! * (dias[i]! - dias[i - 1]!);
+  const primeira = datas[0]!;
+  return (data) => {
+    if (data < primeira) return null;
+    // o último ponto antes de `data`: é a taxa dele que rende os dias até `data`
+    const i = quantasAntes(datas, data) - 1;
+    if (i < 0) return 1;
+    return Math.exp(logs[i]! + porDia[i]! * (diaCorrido(data) - dias[i]!));
+  };
+}
+
 interface NivelDoInvestimento {
   nivel: Nivel | null;
   /** o índice que faltou pra calcular pela taxa */
   semIndice: Indexador | null;
 }
 
-function nivelDoInvestimento(inv: Investimento, indices: Indices, referencia: number): NivelDoInvestimento {
+/** `primeira`: a data mais antiga do investimento, a referência das contas na base 252/365 */
+function nivelDoInvestimento(inv: Investimento, indices: Indices, primeira: string | undefined): NivelDoInvestimento {
   if (inv.indexador === undefined) return { nivel: null, semIndice: null };
   const taxa = inv.taxa ?? 0;
+  const todoDia = inv.rendeEm === "corridos";
+  const naBase = todoDia
+    ? (t: number) => nivelNaBase365(t, primeira ? diaCorrido(primeira) : 0)
+    : (t: number) => nivelNaBase252(t, primeira ? numeroDeDiasUteis(primeira) : 0);
+  const diario = todoDia ? nivelDiarioCorrido : nivelDiario;
   switch (inv.indexador) {
     case "prefixado":
-      return { nivel: nivelNaBase252(taxa, referencia), semIndice: null };
+      return { nivel: naBase(taxa), semIndice: null };
     case "cdi": {
-      const cdi = nivelDiario(indices.cdi, (r) => r * taxa);
+      const cdi = diario(indices.cdi, (r) => r * taxa);
       return cdi ? { nivel: cdi, semIndice: null } : { nivel: null, semIndice: "cdi" };
     }
     case "selic":
     case "ipca": {
-      const indice = inv.indexador === "selic" ? nivelDiario(indices.selic, (r) => r) : nivelMensal(indices.ipca);
+      // o IPCA já corre pelos dias corridos do mês; o adicional segue a contagem escolhida
+      const indice = inv.indexador === "selic" ? diario(indices.selic, (r) => r) : nivelMensal(indices.ipca);
       if (!indice) return { nivel: null, semIndice: inv.indexador };
-      const adicional = nivelNaBase252(taxa, referencia);
+      const adicional = naBase(taxa);
       return {
         nivel: (data) => {
           const n = indice(data);
@@ -241,8 +292,7 @@ function preparar(inv: Investimento, indices: Indices): Preparado {
   const cotacoes = [...inv.cotacoes].sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
   const modo = modoDaClasse(inv.classe);
   const primeira = ordenados[0]?.data ?? cotacoes[0]?.data;
-  const referencia = primeira ? numeroDeDiasUteis(primeira) : 0;
-  const { nivel, semIndice } = modo === "valor" ? nivelDoInvestimento(inv, indices, referencia) : { nivel: null, semIndice: null };
+  const { nivel, semIndice } = modo === "valor" ? nivelDoInvestimento(inv, indices, primeira) : { nivel: null, semIndice: null };
   return { inv, modo, ordenados, cotacoes, nivel, semIndice };
 }
 
@@ -453,6 +503,21 @@ export function resumoDaCarteira(investimentos: readonly Investimento[], hoje: s
 
 // ── mês a mês ────────────────────────────────────────────────────────────────
 
+interface Movimentos {
+  aportes: number;
+  resgates: number;
+  proventos: number;
+}
+
+/** soma a operação no que entrou (compra com as taxas), saiu (venda sem as taxas) ou caiu de provento — sem arredondar */
+function somarMovimento(m: Movimentos, modo: ModoInvestimento, l: Lancamento): void {
+  const custos = l.custos ?? 0;
+  const bruto = modo === "cotas" && l.tipo !== "provento" ? (l.quantidade ?? 0) * (l.preco ?? 0) : (l.valor ?? 0);
+  if (l.tipo === "compra") m.aportes += bruto + custos;
+  else if (l.tipo === "venda") m.resgates += bruto - custos;
+  else m.proventos += bruto;
+}
+
 export interface MesDaCarteira {
   /** "2026-11" */
   mes: string;
@@ -482,17 +547,13 @@ export function evolucaoDaCarteira(investimentos: readonly Investimento[], hoje:
   if (!primeira) return [];
 
   const mesDeHoje = mesDaData(hoje);
-  const movimentos = new Map<string, { aportes: number; resgates: number; proventos: number }>();
+  const movimentos = new Map<string, Movimentos>();
   for (const p of preparados) {
     for (const l of p.ordenados) {
       if (l.data > hoje) continue;
       const mes = mesDaData(l.data);
       const m = movimentos.get(mes) ?? { aportes: 0, resgates: 0, proventos: 0 };
-      const custos = l.custos ?? 0;
-      const bruto = p.modo === "cotas" && l.tipo !== "provento" ? (l.quantidade ?? 0) * (l.preco ?? 0) : (l.valor ?? 0);
-      if (l.tipo === "compra") m.aportes += bruto + custos;
-      else if (l.tipo === "venda") m.resgates += bruto - custos;
-      else m.proventos += bruto;
+      somarMovimento(m, p.modo, l);
       movimentos.set(mes, m);
     }
   }
@@ -518,6 +579,139 @@ export function evolucaoDaCarteira(investimentos: readonly Investimento[], hoje:
       proventos: arredondar(m?.proventos ?? 0),
     };
   });
+}
+
+// ── o balanço de um período ──────────────────────────────────────────────────
+
+/*
+  Pedido do dono (27/11/2026): "comecei o mês com X e terminei com Y, ou seja,
+  teve lucro de tanto em tais coisas e prejuízo em tanto em tais coisas", por
+  mês, semestre e ano. A conta é a do "Rendeu" dos filtros, investimento por
+  investimento: resultado = vale no fim − valia antes − o que entrou + o que
+  saiu + os proventos. Dinheiro posto não é lucro, dinheiro tirado não é
+  prejuízo. O "valia antes" é o fim do dia anterior ao período — num mês, o
+  último dia do mês de antes, o mesmo ponto da evolução mês a mês.
+*/
+
+export interface ResultadoNoPeriodo {
+  investimento: Investimento;
+  /** quanto valia no dia antes do período (0 quando começou dentro dele) */
+  inicial: number;
+  /** quanto vale no último dia do período */
+  final: number;
+  /** o que entrou no período: compras (com taxas) e aplicações */
+  aportes: number;
+  /** o que saiu: vendas (sem as taxas) e resgates */
+  resgates: number;
+  proventos: number;
+  /** final − inicial − aportes + resgates + proventos: o lucro (positivo) ou o prejuízo (negativo) */
+  resultado: number;
+  /** resultado / (inicial + aportes); null sem base */
+  resultadoPct: number | null;
+  /**
+   * O valor do fim não teve informação nova no período: o preço ou o saldo é de
+   * antes dele, e nenhuma taxa corre. O resultado desse investimento só conta
+   * proventos e vendas — a tela avisa, em vez de mostrar um "zero" que parece de verdade.
+   */
+  semPrecoNovo: boolean;
+}
+
+export interface BalancoDoPeriodo {
+  /** o primeiro dia do período */
+  de: string;
+  /** o último dia (hoje, no período que ainda não acabou) */
+  ate: string;
+  /** o dia em que o "começou com" foi medido: o dia antes de `de` */
+  diaInicial: string;
+  inicial: number;
+  final: number;
+  aportes: number;
+  resgates: number;
+  proventos: number;
+  /** final − inicial − aportes + resgates: o quanto o que estava lá valorizou (os proventos saíram pra conta) */
+  valorizacao: number;
+  /** valorizacao + proventos */
+  resultado: number;
+  /** resultado / (inicial + aportes); null sem base */
+  resultadoPct: number | null;
+  /** cada investimento que tinha algo ou mexeu no período, na ordem recebida */
+  itens: ResultadoNoPeriodo[];
+}
+
+/** O balanço da carteira de `de` a `ate` (inclusive): começou com, terminou com, e o resultado de cada investimento. */
+export function balancoDoPeriodo(
+  investimentos: readonly Investimento[],
+  de: string,
+  ate: string,
+  indices: Indices = {},
+): BalancoDoPeriodo {
+  const diaInicial = somarDias(de, -1);
+  const total: Movimentos = { aportes: 0, resgates: 0, proventos: 0 };
+  let inicial = 0;
+  let final = 0;
+  const itens: ResultadoNoPeriodo[] = [];
+
+  for (const inv of investimentos) {
+    const p = preparar(inv, indices);
+    const primeira = p.ordenados[0]?.data;
+    if (primeira === undefined || primeira > ate) continue;
+    const antes = primeira <= diaInicial ? avaliarPreparado(p, diaInicial).valor : 0;
+    const fim = avaliarPreparado(p, ate);
+    const m: Movimentos = { aportes: 0, resgates: 0, proventos: 0 };
+    let mexeu = false;
+    for (const l of p.ordenados) {
+      if (l.data < de || l.data > ate) continue;
+      somarMovimento(m, p.modo, l);
+      mexeu = true;
+    }
+    if (antes === 0 && fim.valor === 0 && !mexeu) continue;
+
+    total.aportes += m.aportes;
+    total.resgates += m.resgates;
+    total.proventos += m.proventos;
+    inicial += antes;
+    final += fim.valor;
+
+    const aportes = arredondar(m.aportes);
+    const resultado = arredondar(fim.valor - antes - m.aportes + m.resgates + m.proventos);
+    const base = antes + aportes;
+    const fonteVelha = fim.dataDaFonte === null || fim.dataDaFonte < de;
+    const taxaCorre = inv.indexador !== undefined && fim.semIndice === null;
+    const parado =
+      p.modo === "cotas" ? fonteVelha : fim.fonte === "aplicado" || (fim.fonte === "saldo" && fonteVelha && !taxaCorre);
+    itens.push({
+      investimento: inv,
+      inicial: antes,
+      final: fim.valor,
+      aportes,
+      resgates: arredondar(m.resgates),
+      proventos: arredondar(m.proventos),
+      resultado,
+      resultadoPct: base > 0 ? resultado / base : null,
+      semPrecoNovo: fim.valor > 0 && parado,
+    });
+  }
+
+  const aportes = arredondar(total.aportes);
+  const resgates = arredondar(total.resgates);
+  const proventos = arredondar(total.proventos);
+  const valorizacao = arredondar(final - inicial - total.aportes + total.resgates);
+  const resultado = arredondar(final - inicial - total.aportes + total.resgates + total.proventos);
+  const base = inicial + aportes;
+  return {
+    de,
+    ate,
+    diaInicial,
+    inicial: arredondar(inicial),
+    final: arredondar(final),
+    aportes,
+    resgates,
+    proventos,
+    valorizacao,
+    resultado,
+    resultadoPct: base > 0 ? resultado / base : null,
+    itens,
+  };
 }
 
 // ── pra mostrar ──────────────────────────────────────────────────────────────

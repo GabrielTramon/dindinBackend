@@ -55,6 +55,16 @@ export type ModoInvestimento = "cotas" | "valor";
 export const INDEXADORES = ["prefixado", "cdi", "selic", "ipca"] as const;
 export type Indexador = (typeof INDEXADORES)[number];
 
+/**
+ * Em que dias a taxa rende (pedido do dono, 27/11/2026: "perguntar se rende
+ * todos os dias, se é só dia útil"). "uteis": segunda a sexta, sem feriado —
+ * o comum em CDB, LCI, LCA e Tesouro (base 252). "corridos": todo dia, fim de
+ * semana e feriado também (base 365) — o rendimento do ano é o mesmo, só cai
+ * espalhado pelos dias. Ausente = dias úteis (o que já estava gravado não muda).
+ */
+export const DIAS_QUE_RENDE = ["uteis", "corridos"] as const;
+export type DiasQueRende = (typeof DIAS_QUE_RENDE)[number];
+
 export const TIPOS_LANCAMENTO = ["compra", "venda", "provento"] as const;
 export type TipoLancamento = (typeof TIPOS_LANCAMENTO)[number];
 
@@ -205,7 +215,8 @@ export const CATALOGO_CLASSES: readonly ClasseCatalogo[] = [
     icone: "Tag",
     identificador: "nome",
     casasQuantidade: 0,
-    indexavel: false,
+    // pode ter taxa (uma conta que rende % do CDI); sem ela, vale o saldo informado
+    indexavel: true,
   },
 ];
 
@@ -237,6 +248,8 @@ export const SUBTIPOS: Partial<Record<ClasseInvestimento, readonly SubtipoCatalo
   ],
   renda_fixa: [
     { slug: "cdb", nome: "CDB" },
+    // o dinheiro parado na conta que rende um % do CDI (por dentro, quase sempre um CDB ou RDB)
+    { slug: "conta", nome: "Conta que rende" },
     { slug: "lci", nome: "LCI" },
     { slug: "lca", nome: "LCA" },
     { slug: "lc", nome: "LC" },
@@ -266,6 +279,12 @@ export const SUBTIPO_SEM_TAXA = "poupanca";
 export function subtipoDe(classe: ClasseInvestimento, subtipo: string | undefined): SubtipoCatalogo | undefined {
   return subtipo === undefined ? undefined : SUBTIPOS[classe]?.find((s) => s.slug === subtipo);
 }
+
+/** "em dias úteis", "todo dia": completa "Rende 100% do CDI …" */
+export const NOME_DIAS_QUE_RENDE: Record<DiasQueRende, string> = {
+  uteis: "em dias úteis",
+  corridos: "todo dia",
+};
 
 export const NOME_INDEXADOR: Record<Indexador, string> = {
   prefixado: "Prefixado",
@@ -328,6 +347,8 @@ export interface Investimento {
    * (1,1 = 110% do CDI); selic e ipca: o adicional ao ano (0,06 = IPCA + 6%).
    */
   taxa?: number;
+  /** em que dias a taxa rende; ausente = dias úteis */
+  rendeEm?: DiasQueRende;
   vencimento?: string;
   lancamentos: Lancamento[];
   cotacoes: Cotacao[];
@@ -424,6 +445,7 @@ export const dadosInvestimentoSchema = z
     emissor: textoOpcional(TAMANHO_MAXIMO_TEXTO),
     indexador: z.enum(INDEXADORES, { error: "Escolha como rende" }).optional(),
     taxa: z.number({ error: "Informe a taxa como número" }).optional(),
+    rendeEm: z.enum(DIAS_QUE_RENDE, { error: "Escolha em que dias rende" }).optional(),
     vencimento: dataSchema.optional(),
   })
   .superRefine((d, ctx) => {
@@ -447,6 +469,7 @@ export const dadosInvestimentoSchema = z
     if (!c.indexavel) {
       if (d.indexador !== undefined) erro("indexador", "Esse tipo de investimento não tem taxa contratada");
       if (d.taxa !== undefined) erro("taxa", "Esse tipo de investimento não tem taxa contratada");
+      if (d.rendeEm !== undefined) erro("rendeEm", "Esse tipo de investimento não tem taxa contratada");
       if (d.vencimento !== undefined) erro("vencimento", "Esse tipo de investimento não tem vencimento");
       return;
     }
@@ -455,10 +478,13 @@ export const dadosInvestimentoSchema = z
     if (sub?.indexador !== undefined && d.indexador !== sub.indexador) {
       erro("indexador", `${sub.nome} rende ${RENDE_PELO[sub.indexador]}`);
     }
-    if (d.subtipo === SUBTIPO_SEM_TAXA && (d.indexador !== undefined || d.taxa !== undefined)) {
+    if (d.subtipo === SUBTIPO_SEM_TAXA && (d.indexador !== undefined || d.taxa !== undefined || d.rendeEm !== undefined)) {
       erro("indexador", "A poupança não tem taxa contratada: informe o saldo do extrato");
       return;
     }
+    if (d.rendeEm !== undefined && d.indexador === undefined) erro("rendeEm", "Escolha como rende antes");
+    // título público rende por dia útil, sempre (é a regra do Tesouro)
+    if (d.rendeEm === "corridos" && d.classe === "tesouro") erro("rendeEm", "O Tesouro rende só nos dias úteis");
     // Selic + 0% é o caso comum (e quem não sabe o adicional deixa vazio); as outras pedem a taxa
     if (d.indexador !== undefined && d.indexador !== "selic" && d.taxa === undefined) erro("taxa", "Informe a taxa contratada");
     if (d.taxa !== undefined && d.indexador === undefined) erro("indexador", "Escolha como rende");
@@ -756,25 +782,33 @@ function pctCurto(fracao: number): string {
   return `${(fracao * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`;
 }
 
-/** "110% do CDI", "12,5% ao ano", "IPCA + 6,2% ao ano", "Selic"; null sem taxa contratada. */
-export function textoDaRentabilidade(inv: Pick<Investimento, "indexador" | "taxa">): string | null {
+/**
+ * "110% do CDI", "12,5% ao ano", "IPCA + 6,2% ao ano", "Selic"; null sem taxa
+ * contratada. Quem rende todo dia ganha ", todo dia" (dia útil é o comum e não
+ * se repete em toda linha).
+ */
+export function textoDaRentabilidade(inv: Pick<Investimento, "indexador" | "taxa" | "rendeEm">): string | null {
   if (inv.indexador === undefined) return null;
   const taxa = inv.taxa ?? 0;
+  const todoDia = inv.rendeEm === "corridos" ? `, ${NOME_DIAS_QUE_RENDE.corridos}` : "";
   switch (inv.indexador) {
     case "prefixado":
-      return `${pctCurto(taxa)} ao ano`;
+      return `${pctCurto(taxa)} ao ano${todoDia}`;
     case "cdi":
-      return `${pctCurto(taxa)} do CDI`;
+      return `${pctCurto(taxa)} do CDI${todoDia}`;
     case "selic":
     case "ipca": {
       const nome = NOME_INDEXADOR[inv.indexador];
-      if (taxa === 0) return nome;
-      return `${nome} ${taxa < 0 ? "−" : "+"} ${pctCurto(Math.abs(taxa))} ao ano`;
+      if (taxa === 0) return `${nome}${todoDia}`;
+      return `${nome} ${taxa < 0 ? "−" : "+"} ${pctCurto(Math.abs(taxa))} ao ano${todoDia}`;
     }
   }
 }
 
-type Identidade = Pick<Investimento, "classe" | "codigo" | "nome" | "subtipo" | "emissor" | "indexador" | "taxa" | "vencimento">;
+type Identidade = Pick<
+  Investimento,
+  "classe" | "codigo" | "nome" | "subtipo" | "emissor" | "indexador" | "taxa" | "rendeEm" | "vencimento"
+>;
 
 /** A linha de cima: o código ("ABCD3"), o nome que a pessoa deu, ou o tipo ("Tesouro IPCA+ 2035", "CDB · Emissor"). */
 export function tituloDoInvestimento(inv: Identidade): string {
