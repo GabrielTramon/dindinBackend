@@ -272,6 +272,16 @@ Só pra quem está em `ALERTAS_LIBERADOS` (os outros: 403 `PROIBIDO`).
 
 A nota é a mesma da calculadora (`/calculadoras/analise-de-acoes`): a régua e a tradução da brapi vêm do motor (`analise-acao.ts`, `dados-da-acao.ts`), e o CDI e o IPCA são as mesmas séries do Banco Central (4389 e 13522).
 
+### Notas da bolsa (`bolsa`): o filtro da calculadora
+
+Pública, sem sessão: é o "Filtrar por nota e DY" da calculadora, que é aberta.
+
+| Método | Caminho | Auth | O que faz | Status |
+| --- | --- | --- | --- | --- |
+| GET | `/bolsa/notas?objetivo=&periodo=` | — | `{ data, cdi, ipca, acoes }`: a nota de cada ação da última varredura concluída (`acoes = [{ codigo, nome, nota, dy }]`, da maior nota pra menor; empate pelo código), com o foco (`objetivo` dividendos/valorizacao, padrão dividendos) e o período (`periodo` 30d/3m/1a, padrão 1a — a varredura não tem os de anos). Antes da primeira varredura: `data: null` e `acoes: []`. `Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400` | 200 · 400 |
+
+**Só esses quatro campos por ação**: sem preço, P/L, ROE nem o veredito. Os termos da brapi proíbem servir os dados dela como espelho, e um "Boa oportunidade" ao lado de cada nome numa lista aberta viraria recomendação (decisão do dono, 10/12/2026). A conta é a do alerta (`notasDaBolsa`, com `entradaDaAnalise`): a mesma ação dá a mesma nota nos dois.
+
 ### Tarefas agendadas (`main/tarefas.ts`)
 
 Só existem com `CRON_SECRET`; pedem `Authorization: Bearer <CRON_SECRET>` (401 sem ele). Agendadas no `vercel.json`. Respondem o relatório do job em JSON (`no-store`), com **500 quando houve falha que rodar de novo resolve**.
